@@ -388,9 +388,11 @@ These are Qumind's own schemas. Clients map them to their formats.
 
 ### 6.9 Model gateway (`core/llm`)
 
-- **Local models only (D5).** Interface: `generate_structured(schema, messages, role)`, `embed(texts)`, `rerank(query, texts)`.
+- **Local models only (D5).** Interface: `generate_structured(schema, messages, role, recorder)`, `embed(texts, *, recorder)`, `rerank(query, texts)`. The `recorder` receives one usage report per attempt.
+- **Two retry layers.** The gateway retries short transient failures within one call (timeouts, connection errors, 408, 429, 5xx; bounded attempts with capped exponential backoff), then raises `model_unavailable`. The job runner owns the client-visible attempts (§7): it retries a step only on `model_unavailable` (and lease loss), with a much longer backoff, never on a rejected request or a malformed response. Usage rows keep the two apart (`job_attempt` vs the per-call attempt).
+- **Model-server auth.** Each role may set an optional `api_key`, sent per request as a Bearer token and never logged. In production, a configured role without a key logs a startup warning; it does not block startup.
 - **Roles → models in config:** `generator`, `verifier`, `topic_extractor`, `embedder`, `reranker`. Changing a model is a config change. The embedder is a gateway role; there is no separate embeddings module.
-- **Metering:** every call, including failed attempts and indexing calls, records a `usage_event` (§6.3). No call bypasses it.
+- **Metering:** every call, including failed attempts and indexing calls, records a `usage_event` (§6.3). No call bypasses it. Token counts are server-measured only; a failed attempt records 0 tokens with `has_server_usage = false`, plus a separate `estimated_input_tokens` estimate. Reported cost uses measured tokens; the estimate is shown separately.
 - **Serving:** one adapter for **OpenAI-compatible** servers (vLLM for production, Ollama for development; llama.cpp and LM Studio also work).
 - **Structured output:** constrained (JSON-schema-guided) decoding where supported, Pydantic validation always, max 2 repair retries.
 - **Verifier independence:** prefer a different model or family for `verifier` than for `generator`. Evals measure how many bad keys the gate misses.
