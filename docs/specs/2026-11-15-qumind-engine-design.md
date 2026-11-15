@@ -1,6 +1,6 @@
 # Qumind Engine — Design Specification
 
-> Status: **Draft v1 (unreleased)**, architecture planning only; nothing built yet. Amendments A1–A14 and owner decisions D10–D23 applied 2026-11-15 (see *Amendments applied* at the end).
+> Status: **Draft v1 (unreleased)**, architecture planning only; nothing built yet. Amendments A1–A14 and owner decisions D10–D24 applied 2026-11-15 (see *Amendments applied* at the end).
 > Scope: the **Qumind** engine only. How a specific product integrates with Qumind is documented in that product's own repository.
 
 ---
@@ -69,6 +69,7 @@ The first pipeline is **`assessment`**: generating grounded practice questions f
 | D21 | **Replaced files are kept:** when a new file replaces a document's content source, the previous original file is not deleted. Like every original (D11), it is kept until namespace purge, and it is removed earlier only if its document or collection is deleted (D18) (§6.4, §6.13) | Owner (2026-11-15, was open item §9.5) |
 | D22 | **`usage_event` indexing rows also snapshot `collection_key`**, alongside `document_key`; the CHECK requires both for `source = indexing` (§6.3) | Owner (2026-11-15, D16–D20 follow-up) |
 | D23 | **Pipeline-specific settings live in the pipeline, not in core config.** The assessment `max_question_count` (default 50) is assessment pipeline configuration, because core must not carry pipeline vocabulary (§6.8) | Owner (2026-11-15, D16–D20 follow-up) |
+| D24 | **`namespace` RLS also admits a namespace context:** the policy is `client_app_id = NULLIF(current_setting('app.client_app_id', true), '')::uuid OR id = NULLIF(current_setting('app.namespace_id', true), '')::uuid`. Workers and sweeper-dispatched items set only `app.namespace_id` and can then see (and fence on) their own namespace row. A namespace context already grants all of that namespace's data, so seeing its own row adds no access; unset settings still fail closed (§6.3, §6.13) | Owner (2026-11-15, D17 write-fence follow-up) |
 
 ---
 
@@ -159,10 +160,10 @@ There is no separate `embeddings` module: the embedder is a model **role** in `c
 
 ### 6.3 Data model (sketch)
 
-Tables fall into three isolation groups. Wherever RLS applies, it is the **second** line of defense: every query also filters explicitly on `namespace_id` (or `client_app_id` for `namespace`).
+Tables fall into three isolation groups. Wherever RLS applies, it is the **second** line of defense: every query also filters explicitly on `namespace_id` (or, for `namespace`, on `client_app_id` or its own `id`).
 
 - **Control plane: `client_app`, `api_key`.** No `namespace_id` and no RLS, because API-key resolution has to run before any namespace is known. The app's database role has `SELECT` only. Rows are written by the operator through the admin CLI, using the privileged role (D14).
-- **Namespace registry: `namespace`.** RLS on `client_app_id` = transaction-local `app.client_app_id`, so a client app can only ever see its own namespaces. The app role has `UPDATE` on `namespace`, because the write fence's `SELECT ... FOR SHARE` requires it (§6.13).
+- **Namespace registry: `namespace`.** RLS policy (D24): `client_app_id = NULLIF(current_setting('app.client_app_id', true), '')::uuid OR id = NULLIF(current_setting('app.namespace_id', true), '')::uuid`. A client-app context sees only that client app's namespaces; a namespace context sees only its own row. With neither setting, no row is visible (fails closed). API request paths set `app.client_app_id` to resolve the namespace, then both settings once it is resolved. Workers and sweeper-dispatched items set only `app.namespace_id`, which is enough for the write fence (§6.13). The app role has `UPDATE` on `namespace`, because the write fence's `SELECT ... FOR SHARE` requires it (§6.13).
 - **Namespaced data: every other table.** `namespace_id NOT NULL`, with RLS on `namespace_id` = transaction-local `app.namespace_id`. The policy **fails closed** when the setting is unset or empty.
 
 ```
@@ -433,7 +434,7 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
 - From that moment every route under the namespace returns `404`, as if it didn't exist. The one exception is `PUT /v1/namespaces/{ns}` on the same key, which returns `409 namespace_purging` until the purge finishes, so a client can't recreate it halfway through. Once the purge finishes, the key is free and a `PUT` creates a new, empty namespace.
 - New work is rejected (D17). Queued jobs are set to the internal `cancelled` status and never start. Pending webhook deliveries are dropped. No webhook is sent for cancelled work.
 - Running jobs check the namespace status at step boundaries (§6.7). On `purging` they stop, are marked `cancelled`, and write no output.
-- **Write fence.** Every job write runs in a transaction whose **first** statement is `SELECT status FROM namespace WHERE id = :ns FOR SHARE`. This covers job state, output, usage events, and webhook deliveries. If the row is gone, or its status is `purging`, the transaction aborts without writing. The one write allowed while `purging` is setting a job to `cancelled`. Ingestion and indexing writes, from API requests and worker tasks, use the same fence, so no namespaced row of any kind can land during a purge.
+- **Write fence.** Every job write runs in a transaction whose **first** statement is `SELECT status FROM namespace WHERE id = :ns FOR SHARE`. This covers job state, output, usage events, and webhook deliveries. If the row is gone, or its status is `purging`, the transaction aborts without writing. The one write allowed while `purging` is setting a job to `cancelled`. Ingestion and indexing writes, from API requests and worker tasks, use the same fence, so no namespaced row of any kind can land during a purge. Worker transactions set only `app.namespace_id`; the `namespace` policy admits that context to its own row, so the fence works there too (D24).
 - **Wait.** Purge waits until no job in the namespace is `running`, bounded by each running attempt's lease (its start time plus the configured per-attempt job timeout, `QUMIND_JOB_TIMEOUT_S`). An attempt that outlives its lease can't write anything afterwards, because the fence rejects it.
 - **Delete phase.** As the privileged role and with explicit `namespace_id` filters:
   1. One transaction takes `SELECT ... FOR UPDATE` on the namespace row, which waits for in-flight fenced transactions to commit and blocks new ones, then hard-deletes every namespaced row in foreign-key order. The namespace row stays, still `purging`.
@@ -492,11 +493,11 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
 
 ## Amendments applied 2026-11-15
 
-Owner-approved amendments from `docs/plans/2026-11-15-phase-1-2-implementation.md` §4, plus the owner's P1-00 follow-up decisions D16–D20 and their follow-up D21–D23, written into the sections above. All of them change the unreleased v1 draft, so none is breaking.
+Owner-approved amendments from `docs/plans/2026-11-15-phase-1-2-implementation.md` §4, plus the owner's P1-00 follow-up decisions D16–D20, their follow-up D21–D23, and D24, written into the sections above. All of them change the unreleased v1 draft, so none is breaking.
 
 | # | Change | Sections |
 |---|---|---|
-| A1 | `client_app` and `api_key` are control-plane tables without `namespace_id`; `namespace` has RLS on `client_app_id` | §6.3 |
+| A1 | `client_app` and `api_key` are control-plane tables without `namespace_id`; `namespace` has RLS on `client_app_id` (widened by D24) | §6.3 |
 | A2 | Webhook secret stored encrypted; `api_key.key_prefix` | §6.3, §6.10 |
 | A3 | `document.indexed_content_hash`, `document.index_error`; `chunk.collection_id`, `chunk.content_hash` | §6.3, §6.5 |
 | A4 | `usage_event.job_id` nullable, plus `document_id`, with exactly one set; indexing calls are metered (CHECK reworked by D20) | §6.3, §6.5, §6.9 |
@@ -518,10 +519,11 @@ Owner-approved amendments from `docs/plans/2026-11-15-phase-1-2-implementation.m
 | D21 | Replaced files are kept (until document or collection delete, or purge); open item §9.5 closed | §3, §6.4, §6.13, §9 |
 | D22 | `usage_event.collection_key` snapshot on indexing rows; CHECK requires it for `source = indexing` | §3, §6.3 |
 | D23 | `max_question_count` (default 50) is assessment pipeline configuration, not core configuration | §3, §6.8 |
+| D24 | `namespace` RLS policy also admits `id = app.namespace_id`, so namespace-only contexts (workers, sweeper items) can see and fence on their own namespace row | §3, §6.3, §6.13 |
 
-Owner decisions recorded the same day as D10–D15 (§3): plan O4 (freeze), O5 (retention), O6 (usage reporting), O7 (rates are config), O10 (CLI-only provisioning), O11 (async purge). D16–D20 are the owner's answers to the open items raised during P1-00. On 2026-11-15 the owner also confirmed the architect's reading of D16–D20 as written above: the outcome precedence order; a metadata-only `PUT` on a failed document re-queues it; `reindex_queued` resets `status` to `pending` and clears `index_error`; `outcome` is an extensible enum; the `FOR SHARE` write fence covers ingestion and indexing writes from the API and the worker; setting `cancelled` is the only write allowed while `purging`; the lease is the attempt's start plus `QUMIND_JOB_TIMEOUT_S`; the purge delete order; the app role's `UPDATE` on `namespace`; one outbox row per deleted document or collection, with `collection_id` in the storage key layout; the `400`/`422` split overriding FastAPI's default; `too_many_chunks`; and the CHECK also requiring `job_attempt` and `document_key`. D21 closes the replaced-file open item, D22 adds `collection_key`, and D23 keeps assessment settings out of core config. Plan O1, O2, O3, O8, O9 remain open.
+Owner decisions recorded the same day as D10–D15 (§3): plan O4 (freeze), O5 (retention), O6 (usage reporting), O7 (rates are config), O10 (CLI-only provisioning), O11 (async purge). D16–D20 are the owner's answers to the open items raised during P1-00. On 2026-11-15 the owner also confirmed the architect's reading of D16–D20 as written above: the outcome precedence order; a metadata-only `PUT` on a failed document re-queues it; `reindex_queued` resets `status` to `pending` and clears `index_error`; `outcome` is an extensible enum; the `FOR SHARE` write fence covers ingestion and indexing writes from the API and the worker; setting `cancelled` is the only write allowed while `purging`; the lease is the attempt's start plus `QUMIND_JOB_TIMEOUT_S`; the purge delete order; the app role's `UPDATE` on `namespace`; one outbox row per deleted document or collection, with `collection_id` in the storage key layout; the `400`/`422` split overriding FastAPI's default; `too_many_chunks`; and the CHECK also requiring `job_attempt` and `document_key`. D21 closes the replaced-file open item, D22 adds `collection_key`, and D23 keeps assessment settings out of core config. D24 (owner, 2026-11-15) widens the `namespace` RLS policy so the D17 write fence works in worker context, where only `app.namespace_id` is set. Plan O1, O2, O3, O8, O9 remain open.
 
-How D16–D20 would be classified after v1 is released:
+How D16–D24 would be classified after v1 is released:
 - **D16:** a new value in a response enum. To keep this kind of change non-breaking, `/v1` documents `outcome` as an extensible enum that clients must tolerate.
 - **D17:** semantics, defined now. Clients get no webhook for jobs in a purged namespace.
 - **D18:** semantics, defined now.
@@ -530,3 +532,4 @@ How D16–D20 would be classified after v1 is released:
 - **D21:** internal. Storage retention only; no route or payload changes.
 - **D22:** internal, like D20.
 - **D23:** internal. Only where the setting lives changes; the `422 invalid_job_input` behaviour and the default of 50 are unchanged.
+- **D24:** internal. A database policy change only; no route, payload, or status code changes.

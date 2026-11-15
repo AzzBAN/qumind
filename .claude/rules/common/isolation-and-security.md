@@ -4,7 +4,7 @@
 
 A leak between namespaces means one school's content appears in another school's quiz. Treat it as a security incident.
 
-- Control-plane tables `client_app` and `api_key` have no `namespace_id` and no RLS (the app role has SELECT only; the admin CLI writes them). `namespace` has RLS on `NULLIF(current_setting('app.client_app_id', true), '')::uuid`.
+- Control-plane tables `client_app` and `api_key` have no `namespace_id` and no RLS (the app role has SELECT only; the admin CLI writes them). `namespace` has RLS on `client_app_id = NULLIF(current_setting('app.client_app_id', true), '')::uuid OR id = NULLIF(current_setting('app.namespace_id', true), '')::uuid` (D24; workers set only `app.namespace_id`).
 - Every other (namespaced) table has `namespace_id NOT NULL`, RLS enabled, and a policy on `NULLIF(current_setting('app.namespace_id', true), '')::uuid`, so an unset context fails closed.
 - Every DB transaction sets the RLS context (transaction-local `SET LOCAL app.client_app_id`, then `app.namespace_id` once resolved) from the request/job context before any namespaced query. API-key resolution reads control-plane tables only.
 - Every repo method takes `namespace_id` as an explicit argument and includes it in the `WHERE` clause. RLS is the second line of defense, not the first.
