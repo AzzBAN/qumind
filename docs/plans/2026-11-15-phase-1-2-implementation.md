@@ -9,8 +9,8 @@
 | Milestone | Tasks | State |
 |---|---|---|
 | M1.1 Foundation | P1-00 to P1-05 | Done. Pushed on `feat/scaffold` (PR #1, CI green). |
-| M1.2 Database and control plane | P1-06 to P1-11 | Done. Committed through `66eeafa` (P1-11); the last commit is not yet pushed. |
-| M1.2 | P1-12 (namespace routes, OpenAPI snapshot), P1-13 (admin CLI) | Not started. |
+| M1.2 Database and control plane | P1-06 to P1-12 | Done through P1-12 (namespace routes, OpenAPI snapshot, `qumind-api` entry point). Nothing is pushed yet. |
+| M1.2 | P1-13 (admin CLI) | Not started. |
 | M1.3 onward | P1-14 and later | Not started. |
 
 Verified at P1-11: GATE green (144 unit tests); integration 68 passed; combined coverage 94%. The real DB, Redis, and model-server readiness probes in `qumind/api/health.py` have no tests against live services yet.
@@ -19,6 +19,14 @@ Decisions recorded while building M1.2:
 - API error codes: `malformed_request` (400), `validation_error` (422), `payload_too_large` (413), `not_ready` (503), `internal_error` (500). Bare Starlette errors map to `not_found`, `method_not_allowed`, `unsupported_media_type`, and `rate_limited`. Owner confirmed these names.
 - `qumind/api/health.py` was added beyond the P1-11 file list. `build_app()` is the production wiring. `uvicorn` and the `qumind-api` entry point are not wired yet.
 - Per-route `responses=` for 401, 413, 503 land with the routes in P1-12.
+
+- External keys (namespace now; collection and document later) share one constrained type, `qumind/api/v1/keys.py`: `^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$`, case-sensitive. Owner chose this on 2026-11-16.
+- `PUT /v1/namespaces/{ns}` always returns 200 with no body. A purging namespace is `404` on freeze and unfreeze, and `409 namespace_purging` on `PUT`.
+
+Architect suggestions deferred (not blocking):
+- S2: `ensure_namespace` is unused and returns 404 for a purging key; remove it or align it with `put_namespace` before the admin CLI uses it.
+- S3: group `create_app` collaborators into a frozen dataclass, and add one shared core helper for "resolve under client-app context, then open a unit of work with the write fence" before P1-21.
+- S4: add `429` with `Retry-After` to route `responses=` in P1-45.
 
 Still open: O1, O2, O3, O8 (O1 and O3 block M1.4; O2 and O8 block Phase 2b).
 
