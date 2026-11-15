@@ -1,3 +1,4 @@
+import base64
 from pathlib import Path
 
 import pytest
@@ -110,3 +111,6 @@ def test_env_example_has_only_placeholder_values() -> None:
 
     assert "QUMIND_API_KEY_PEPPER=" in text
     assert "sk-" not in text
+    line = next(ln for ln in text.splitlines() if ln.startswith("QUMIND_SECRET_ENCRYPTION_KEY="))
+    key = line.split("=", 1)[1]
+    assert base64.b64decode(key, altchars=b"-_", validate=True) == bytes(32)

@@ -33,5 +33,17 @@ class Database:
             await apply_rls_context(session, context)
             yield session
 
+    @asynccontextmanager
+    async def control_plane_session(self) -> AsyncIterator[AsyncSession]:
+        """Open a transaction that sets NO ``app.*`` variables.
+
+        May only be used for non-RLS control-plane reads (``client_app`` / ``api_key``), e.g.
+        resolving an API key before any client app or namespace id is known. Namespaced
+        tables fail closed here (RLS matches nothing). Same commit/rollback semantics as
+        ``unit_of_work``; the transaction is owned by this context manager.
+        """
+        async with self._sessions() as session, session.begin():
+            yield session
+
     async def dispose(self) -> None:
         await self._engine.dispose()
