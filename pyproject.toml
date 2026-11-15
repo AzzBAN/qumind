@@ -3,7 +3,11 @@ name = "qumind-ai"
 version = "0.1.0"
 description = "General-purpose, self-hosted AI engine: ingestion, retrieval, and structured generation."
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
+    "structlog>=25.5,<26",
+]
 
 [dependency-groups]
 dev = [

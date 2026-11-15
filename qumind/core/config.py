@@ -1,0 +1,118 @@
+"""Runtime configuration (pydantic-settings, env prefix ``QUMIND_``, nested delimiter ``__``).
+
+Model roles have no default model name or URL: models are deployment decisions. A role
+that is not configured is simply absent from ``Settings.models``.
+
+Production guard: when ``QUMIND_ENV=production`` any role whose ``base_url`` points at a
+known hosted-model provider is rejected with a validation error (fail fast at startup),
+because Qumind only talks to self-hosted OpenAI-compatible servers.
+"""
+
+from enum import StrEnum
+from typing import Self
+from urllib.parse import urlparse
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_EMBEDDING_DIMENSIONS = 1024
+DEFAULT_MAX_QUESTION_COUNT = 50
+DEFAULT_MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
+DEFAULT_MAX_CHUNKS_PER_DOCUMENT = 2000
+DEFAULT_MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
+DEFAULT_ROLE_CONCURRENCY = 4
+DEFAULT_ROLE_TIMEOUT_S = 120.0
+
+HOSTED_MODEL_HOSTS: frozenset[str] = frozenset(
+    {
+        "api.openai.com",
+        "api.anthropic.com",
+        "generativelanguage.googleapis.com",
+        "api.cohere.ai",
+        "api.cohere.com",
+        "api.voyageai.com",
+        "api.mistral.ai",
+    }
+)
+
+
+class Env(StrEnum):
+    DEVELOPMENT = "development"
+    TEST = "test"
+    PRODUCTION = "production"
+
+
+class ModelRole(StrEnum):
+    GENERATOR = "generator"
+    VERIFIER = "verifier"
+    TOPIC_EXTRACTOR = "topic_extractor"
+    EMBEDDER = "embedder"
+    RERANKER = "reranker"
+
+
+class StructuredOutputMode(StrEnum):
+    JSON_SCHEMA = "json_schema"
+    JSON_OBJECT = "json_object"
+    NONE = "none"
+
+
+class ModelRoleSettings(BaseModel):
+    """Connection and capacity settings for one model role."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    base_url: str = Field(
+        description="OpenAI-compatible server base URL", examples=["http://localhost:8000/v1"]
+    )
+    model: str = Field(description="Model name as known by the inference server")
+    max_concurrency: int = Field(default=DEFAULT_ROLE_CONCURRENCY, ge=1)
+    timeout_s: float = Field(default=DEFAULT_ROLE_TIMEOUT_S, gt=0)
+    structured_output: StructuredOutputMode = StructuredOutputMode.JSON_SCHEMA
+    # Internal cost rates, integer micros of ``Settings.cost_currency`` per 1k tokens.
+    input_cost_micros_per_1k: int = Field(default=0, ge=0)
+    output_cost_micros_per_1k: int = Field(default=0, ge=0)
+
+
+def _is_hosted_host(base_url: str) -> bool:
+    host = (urlparse(base_url).hostname or "").lower().rstrip(".")
+    return any(host == h or host.endswith(f".{h}") for h in HOSTED_MODEL_HOSTS)
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="QUMIND_",
+        env_nested_delimiter="__",
+        env_file=".env",
+        extra="ignore",
+        frozen=True,
+    )
+
+    env: Env = Env.DEVELOPMENT
+
+    database_url: SecretStr
+    admin_database_url: SecretStr
+    redis_url: SecretStr
+
+    models: dict[ModelRole, ModelRoleSettings] = Field(default_factory=dict)
+    embedding_dimensions: int = Field(default=DEFAULT_EMBEDDING_DIMENSIONS, ge=1)
+    cost_currency: str = Field(default="USD", min_length=3, max_length=3)
+
+    max_document_bytes: int = Field(default=DEFAULT_MAX_DOCUMENT_BYTES, ge=1)
+    max_chunks_per_document: int = Field(default=DEFAULT_MAX_CHUNKS_PER_DOCUMENT, ge=1)
+    max_question_count: int = Field(default=DEFAULT_MAX_QUESTION_COUNT, ge=1)
+    max_request_body_bytes: int = Field(default=DEFAULT_MAX_REQUEST_BODY_BYTES, ge=1)
+
+    api_key_pepper: SecretStr
+    secret_encryption_key: SecretStr
+
+    @model_validator(mode="after")
+    def _reject_hosted_models_in_production(self) -> Self:
+        if self.env is not Env.PRODUCTION:
+            return self
+        hosted = sorted(r.value for r, s in self.models.items() if _is_hosted_host(s.base_url))
+        if hosted:
+            msg = (
+                f"hosted model providers are not allowed in production (roles: {', '.join(hosted)})"
+            )
+            raise ValueError(msg)
+        return self
