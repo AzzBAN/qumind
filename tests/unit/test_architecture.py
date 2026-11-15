@@ -217,6 +217,8 @@ VOCAB_CASES = {
     "docstring": ("core/documents/x.py", '"""Handles a lesson."""\n'),
     "keyword_argument": ("core/documents/x.py", "f(exam=1)\n"),
     "chapter": ("core/documents/x.py", "chapter_id = 1\n"),
+    "question_setting": ("core/config.py", "max_question_count: int = 50\n"),
+    "question_plural": ("core/documents/x.py", "questions = []\n"),
     "school_in_name": ("core/documents/x.py", "school = 1\n"),
     "product_name": ("core/documents/x.py", "URL = 'https://quanziz.example'\n"),
     "file_name": ("core/documents/student_repo.py", "x = 1\n"),

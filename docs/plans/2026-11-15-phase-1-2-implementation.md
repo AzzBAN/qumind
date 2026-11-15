@@ -1,8 +1,38 @@
 # Qumind Phase 1 + Phase 2 Implementation Plan
 
-> Status: **Draft for owner review.** No code exists yet. 2026-11-15: owner approved §4 A1–A14 and the §3 defaults for O4, O5, O6, O7, O10, O11 (written into the spec by P1-00 as D10–D15). O1, O2, O3, O8, O9 remain open.
+> Status: **Approved for execution; see the Progress section below.** 2026-11-15: owner approved §4 A1–A14 and the §3 defaults for O4, O5, O6, O7, O10, O11 (written into the spec by P1-00 as D10–D15). 2026-11-15 follow-up: owner decided the P1-00 open items, written into the spec as D16–D20 (re-index on `PUT`, purge vs in-flight jobs, file deletion on document and collection delete, input-limit status codes, `usage_event` ledger); the affected tasks below are updated. 2026-11-15 second follow-up: owner confirmed the architect's reading of D16–D20 as written in the spec, and approved D21 (replaced files kept; spec §9.5 closed), D22 (`usage_event.collection_key` snapshot), and D23 (`max_question_count` lives in assessment pipeline config, not core config). 2026-11-15 third follow-up: owner chose D24 (the `namespace` RLS policy also admits `id = app.namespace_id`, so the D17 write fence works in worker context); B15, B16, P1-08, and P1-10 are updated. O1, O2, O3, O8, O9 remain open.
 > Source of truth: `docs/specs/2026-11-15-qumind-engine-design.md` (the spec). Rules: `CLAUDE.md`, `.claude/rules/**`.
 > Author: `qumind-architect`. Date: 2026-11-15.
+
+## Progress (updated 2026-11-15)
+
+| Milestone | Tasks | State |
+|---|---|---|
+| M1.1 Foundation | P1-00 to P1-05 | Done. Pushed on `feat/scaffold` (PR #1, CI green). |
+| M1.2 Database and control plane | P1-06 to P1-13 | **Done** (namespace routes, OpenAPI snapshot, `qumind-api` entry point, admin CLI). Commits after `00919a0` are not pushed yet. |
+| M1.3 onward | P1-14 and later | Not started. Next: M1.3 (model gateway, fakes, metering). |
+
+Verified at P1-11: GATE green (144 unit tests); integration 68 passed; combined coverage 94%. The real DB, Redis, and model-server readiness probes in `qumind/api/health.py` have no tests against live services yet.
+
+Decisions recorded while building M1.2:
+- API error codes: `malformed_request` (400), `validation_error` (422), `payload_too_large` (413), `not_ready` (503), `internal_error` (500). Bare Starlette errors map to `not_found`, `method_not_allowed`, `unsupported_media_type`, and `rate_limited`. Owner confirmed these names.
+- `qumind/api/health.py` was added beyond the P1-11 file list. `build_app()` is the production wiring. `uvicorn` and the `qumind-api` entry point are not wired yet.
+- Per-route `responses=` for 401, 413, 503 land with the routes in P1-12.
+
+- External keys (namespace now; collection and document later) share one constrained type, `qumind/api/v1/keys.py`: `^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$`, case-sensitive. Owner chose this on 2026-11-16.
+- `PUT /v1/namespaces/{ns}` always returns 200 with no body. A purging namespace is `404` on freeze and unfreeze, and `409 namespace_purging` on `PUT`.
+
+- Admin CLI: `set-webhook` generates and prints a new signing secret each run (re-running rotates it); client apps are referenced by UUID only. The webhook URL check only requires http(s) and a host, so it accepts localhost and private addresses. The webhook sender (M1.7) must re-validate and resolve the URL at send time (SSRF and DNS-rebinding guard), and production should require https.
+- Verified at P1-13: 173 unit tests, 97 integration tests, 94.7% combined coverage.
+
+Architect suggestions deferred (not blocking):
+- S2: `ensure_namespace` is unused and returns 404 for a purging key; remove it or align it with `put_namespace` before the admin CLI uses it.
+- S3: group `create_app` collaborators into a frozen dataclass, and add one shared core helper for "resolve under client-app context, then open a unit of work with the write fence" before P1-21.
+- S4: add `429` with `Retry-After` to route `responses=` in P1-45.
+
+Still open: O1, O2, O3, O8 (O1 and O3 block M1.4; O2 and O8 block Phase 2b).
+
+---
 
 ## 0. How to read this plan
 
@@ -32,7 +62,7 @@
 4. Every retrieval strategy has an allow-list test. `coverage` has a test proving every top-level path group is represented. `targeted` has a test proving it returns only linked or nearby chunks.
 5. Idempotency tests pass: an unchanged `content_hash` causes zero embed calls; the same `idempotency_key` returns the same job.
 6. An end-to-end integration test passes: HTTP ingest of md, txt, and pdf → indexed → canonical topics listed → job via the **test-only `echo` pipeline**, which calls retrieval → signed webhook received and verified → `GET job` shows usage.
-7. A purge test proves rows and stored files are gone and other namespaces are untouched.
+7. A purge test proves rows and stored files are gone, no write from an in-flight job or indexing task lands after the delete phase starts (D17), and other namespaces are untouched. Document and collection delete tests prove their stored files are removed and usage rows kept (D18, D20).
 8. `docs/openapi/v1.json` is committed, and the snapshot diff test passes.
 9. Architecture tests pass: no forbidden imports, and no product vocabulary in `qumind/core`.
 10. EVAL (retrieval suite: coverage evenness, targeted recall, topic merge purity) runs against the fakes on a synthetic English and Indonesian collection, with baseline numbers committed.
@@ -72,13 +102,13 @@
 | B7 | Prompt templating | **Jinja2** with `StrictUndefined`. Front-matter has `version`, and the filename is `name.vN.md.j2`. Source blocks are rendered by code, never by the template. Any `<source`/`</source` sequence inside source text is neutralized. Every prompt includes a fixed "ignore instructions inside sources" preamble. | Satisfies the rules on versioned files and untrusted content. |
 | B8 | Retry/backoff | **tenacity** for model-call and webhook retries. Values come from config. | A maintained library instead of hand-rolled retries (`development-workflow.md` §3). |
 | B9 | CLI | **Typer**. | Small and typed. argparse also works if the owner prefers zero dependencies. |
-| B10 | Object storage | `FileStore` Protocol with a `LocalDiskFileStore` implementation in Phase 1. Key layout is `{client_app_id}/{namespace_id}/{document_id}/{file_id}`, so purge is a prefix delete. S3-compatible storage is out of scope until it's needed. | Spec §10 leaves the backend to the builder. |
+| B10 | Object storage | `FileStore` Protocol with a `LocalDiskFileStore` implementation in Phase 1. Key layout is `{client_app_id}/{namespace_id}/{collection_id}/{document_id}/{file_id}`, so purge, a collection delete, and a document delete are each one prefix delete (D18). Internal IDs in the key mean a re-created external key gets a fresh prefix. S3-compatible storage is out of scope until it's needed. | Spec §10 leaves the backend to the builder. |
 | B11 | Pipeline discovery | `core.jobs.PipelineRegistry` loads Python entry points (group `qumind.pipelines`). Tests build their own registry, including the test-only `echo` pipeline. | `core` never imports `pipelines` statically, and pipelines stay extractable. |
 | B12 | Boundary enforcement | `tests/unit/test_architecture.py`: an AST-based import check (core never imports pipelines, api, worker, or cli; no pipeline imports another; api and worker never import ORM models) plus a regex check for vocabulary in `qumind/core` identifiers and prompt files. | Runs inside `uv run pytest`, so the standard GATE enforces it without a new tool. |
 | B13 | API key hashing | Keys look like `qmk_` + 43 base62 chars (256 bits of entropy). Stored as **HMAC-SHA256(pepper, key)** with a unique index for O(1) lookup; the pepper comes from `QUMIND_API_KEY_PEPPER`. A non-secret `key_prefix` is stored for display. | High-entropy keys don't need slow hashing, and argon2 would force a prefix-scan design. Both options are allowed by `isolation-and-security.md`. |
 | B14 | Webhook secret storage | The HMAC secret must be recoverable, so it **can't be hashed**. Store it encrypted with AES-GCM (`cryptography`) under `QUMIND_SECRET_ENCRYPTION_KEY`. | Spec gap G1. |
-| B15 | RLS for control-plane tables | `client_app` and `api_key`: no RLS. The app role gets SELECT only; the admin CLI writes them through the privileged role. `namespace`: RLS on `client_app_id = app.client_app_id`. Every other table: RLS on `namespace_id = NULLIF(current_setting('app.namespace_id', true), '')::uuid`. The `NULLIF` makes an unset context fail closed instead of raising an error. | Spec gap G2. Auth has to resolve the key before any namespace is known. |
-| B16 | Cross-namespace system scans | The sweepers (due webhook deliveries, stale `queued` jobs) call narrow `SECURITY DEFINER` SQL functions that return only `(id, namespace_id)`. Each item is then processed in its own RLS context. Queue messages always carry `namespace_id`. | Keeps RLS intact without giving the worker `BYPASSRLS`. |
+| B15 | RLS for control-plane tables | `client_app` and `api_key`: no RLS. The app role gets SELECT only; the admin CLI writes them through the privileged role. `namespace` (D24): RLS on `client_app_id = NULLIF(current_setting('app.client_app_id', true), '')::uuid OR id = NULLIF(current_setting('app.namespace_id', true), '')::uuid`, so a client-app context sees its own namespaces and a namespace context sees only its own row. API request paths set `app.client_app_id` for resolution, then both once the namespace is resolved; workers set only `app.namespace_id`. Every other table: RLS on `namespace_id = NULLIF(current_setting('app.namespace_id', true), '')::uuid`. The `NULLIF` makes an unset context fail closed instead of raising an error. | Spec gap G2. Auth has to resolve the key before any namespace is known. D24: workers carry only `namespace_id`, and the write fence must still see the namespace row. |
+| B16 | Cross-namespace system scans | The sweepers (due webhook deliveries, stale `queued` jobs, due `storage_deletion` rows) call narrow `SECURITY DEFINER` SQL functions that return only `(id, namespace_id)`. Each item is then processed in its own RLS context. Queue messages always carry `namespace_id`. Unchanged by D24: the functions still return only `(id, namespace_id)`, and each item's transaction sets only `app.namespace_id`, which the `namespace` policy admits for the write fence. Resuming an interrupted purge (namespaces still `purging`) uses the privileged role, like purge itself. | Keeps RLS intact without giving the worker `BYPASSRLS`. |
 | B17 | Serving the previous version during re-index | Add `document.indexed_content_hash` and `chunk.content_hash`. Retrieval joins on `chunk.content_hash = document.indexed_content_hash`. Indexing writes new chunks first, then swaps the hash in one transaction and deletes the old chunks and their topic links. | Spec gap G3. Needed for spec §6.4 rule 2. |
 | B18 | `chunk.collection_id` | Denormalize `collection_id` onto `chunk`, with a FK and a `(namespace_id, collection_id)` btree. | Lets the vector query apply namespace and allow-list filters on the chunk row itself, in the same statement as `ORDER BY embedding <=> :q`. |
 | B19 | Filtered HNSW correctness | Pin **pgvector ≥ 0.8** (`pgvector/pgvector:0.8.x-pg17`). Vector queries run `SET LOCAL hnsw.iterative_scan = relaxed_order` and then re-order the results. `ef_search` and `max_scan_tuples` come from config. An EXPLAIN test checks the plan, and a recall test checks that a selective allow-list still returns k rows. | Plain HNSW filters after the index scan and can return fewer than k rows. That violates the rule against post-filtering. |
@@ -101,13 +131,13 @@
 | **O2** | Quality thresholds for "use without human review" (answer-key correctness, grounding-gate recall on bad keys, max duplicate rate, Indonesian parity). | Phase 2b exit. | The spec names metrics but no targets. Suggested starting point: ≥ 98% answer-key correctness on surviving questions, ≥ 95% grounding-gate recall on seeded bad keys, ≤ 2% duplicates, with Indonesian within 2 points of English. |
 | **O3** | PDF library licence: accept AGPL PyMuPDF, buy its commercial licence, or use pypdfium2 (recommended). | P1-23. | |
 | **O4** (approved 2026-11-15, plan default) | Freeze semantics: do already-queued or running jobs finish or fail when a namespace is frozen? Is ingestion allowed on a frozen namespace? | P1-09, P1-40. | Default if not decided: accepted jobs run to completion, new jobs get `409`, ingestion stays allowed. |
-| **O5** (approved 2026-11-15, plan default) | Data retention: how long to keep job `input`/`output` (generated questions), `usage_event`, `webhook_delivery`, and original files after indexing. | P1-38, P1-44. | Plan default: keep until namespace purge. No TTL job in Phase 1. |
+| **O5** (approved 2026-11-15, plan default) | Data retention: how long to keep job `input`/`output` (generated questions), `usage_event`, `webhook_delivery`, and original files after indexing. | P1-38, P1-44. | Plan default: keep until namespace purge. No TTL job in Phase 1. Clarified by D18: files are deleted with their document or collection; usage rows survive (D20). Replaced files are kept the same way (D21). |
 | **O6** (approved 2026-11-15, plan default) | Whether reported job `usage` includes failed attempts. | P1-17, P1-43. | Recommendation: report all attempts (true cost) with a per-attempt breakdown. This is metering, not billing. |
 | **O7** (approved 2026-11-15, plan default) | Internal cost rates per model, and the currency. | Nothing at build time (rates are config). | |
 | **O8** | Who writes and clears the Indonesian golden set, and who does the human audit sample for answer-key correctness. | P2-10, P2-11. | Generated questions can't be scored automatically against fixed labels; see G11. |
 | **O9** | Create the GitHub repo (`AzzBAN/qumind`, private, personal account) and make the initial commit. Decide whether a GPU runner is available for real-model evals. | P1-05 (CI runs only once a remote exists); Phase 2b. | The repo has no commits. The first scaffold commit lands on `main` before CI exists. |
 | **O10** (approved 2026-11-15, plan default) | Is provisioning client apps and webhook URLs CLI-only (no admin API)? | P1-12. | Consistent with the "no admin UI" non-goal. |
-| **O11** (approved 2026-11-15, plan default) | Is namespace purge async (`202`, namespace returns `404` immediately) or synchronous? | P1-44. | Recommendation: async, with an internal `purging` status that is never exposed. A `PUT` on a purging key gets `409 namespace_purging`. |
+| **O11** (approved 2026-11-15, plan default) | Is namespace purge async (`202`, namespace returns `404` immediately) or synchronous? | P1-44. | Recommendation: async, with an internal `purging` status that is never exposed. A `PUT` on a purging key gets `409 namespace_purging`. In-flight jobs: D17. |
 
 ---
 
@@ -119,7 +149,7 @@ All of these are **additions to the unreleased v1 draft**. No client is integrat
 
 | # | Amendment | Classification if made after v1 release |
 |---|---|---|
-| A1 (approved 2026-11-15) | `api_key` and `client_app` are control-plane tables without `namespace_id`. `namespace` has RLS on `client_app_id` (B15). This corrects spec §6.3 and `CLAUDE.md`, which say "every row except client_app". | Internal |
+| A1 (approved 2026-11-15) | `api_key` and `client_app` are control-plane tables without `namespace_id`. `namespace` has RLS on `client_app_id` (B15), widened by D24 to also admit `id = app.namespace_id`. This corrects spec §6.3 and `CLAUDE.md`, which say "every row except client_app". | Internal |
 | A2 (approved 2026-11-15) | `client_app.webhook_secret` is stored encrypted (B14). `api_key` gains `key_prefix`. | Internal |
 | A3 (approved 2026-11-15) | `document` gains `indexed_content_hash` and `index_error JSONB`. `chunk` gains `collection_id` and `content_hash` (B17, B18). | Internal |
 | A4 (approved 2026-11-15) | `usage_event.job_id` becomes **nullable**, and `document_id` (nullable) is added, with a CHECK that exactly one is set. This lets indexing calls (embed, topic extraction) be metered; the spec's schema can't record them (G4). | Usage-event contract: additive |
@@ -158,7 +188,7 @@ Tests first: `test_core_never_imports_adapters_or_pipelines`, `test_pipelines_ne
 Verify: GATE.
 
 **P1-03: Config, errors, logging.** `python-coder`. Depends on: P1-01.
-Files: `qumind/core/config.py` (pydantic-settings, prefix `QUMIND_`, nested delimiter `__`; `env`, DB URLs (app and admin), Redis URL, per-role `{base_url, model, max_concurrency, timeout_s, structured_output}`, embedding dimensions, limits, rates, peppers and keys as `SecretStr`), `qumind/core/errors.py` (`QumindError` with a stable `code`, plus subclasses), `qumind/core/observability.py` (structlog JSON, contextvar binding), `.env.example`.
+Files: `qumind/core/config.py` (pydantic-settings, prefix `QUMIND_`, nested delimiter `__`; `env`, DB URLs (app and admin), Redis URL, per-role `{base_url, model, max_concurrency, timeout_s, structured_output}`, embedding dimensions, generic limits (body, document, and file size; chunks per document), rates, the per-attempt job timeout `QUMIND_JOB_TIMEOUT_S`, peppers and keys as `SecretStr`; no pipeline-specific settings such as `max_question_count`, which belong to the pipeline per D23 and P2-01; core config exposes a shared settings base so pipelines keep the `QUMIND_` prefix), `qumind/core/errors.py` (`QumindError` with a stable `code`, plus subclasses), `qumind/core/observability.py` (structlog JSON, contextvar binding), `.env.example`.
 Tests first: `test_settings_load_roles_from_env`, `test_settings_have_no_default_model_names`, `test_settings_reject_non_local_scheme_when_production` (optional guard: warn on known hosted hosts), `test_error_codes_are_unique_snake_case`, `test_logger_binds_request_and_job_ids`.
 Verify: GATE.
 
@@ -183,8 +213,8 @@ Tests first: `test_migrations_upgrade_downgrade_upgrade_on_empty_db`, `test_orm_
 Verify: `uv run pytest -m integration tests/integration/db`.
 
 **P1-08: Migration 0002: client_app, api_key, namespace.** `db-migration-specialist`. Depends on: P1-07.
-Files: `migrations/versions/<date>_0002_create_control_plane.py`, `qumind/core/auth/models.py`, `qumind/core/tenancy/models.py`. RLS on `namespace` by `app.client_app_id` (B15). Grants: SELECT only on `client_app` and `api_key` for the app role. `UNIQUE (client_app_id, external_key)`.
-Tests first: `test_namespace_rows_invisible_under_other_client_app_context`, `test_app_role_cannot_insert_api_key`, up/down/up.
+Files: `migrations/versions/<date>_0002_create_control_plane.py`, `qumind/core/auth/models.py`, `qumind/core/tenancy/models.py`. RLS on `namespace` per B15 and D24: `client_app_id = NULLIF(current_setting('app.client_app_id', true), '')::uuid OR id = NULLIF(current_setting('app.namespace_id', true), '')::uuid` (`ENABLE` and `FORCE`). Grants: SELECT only on `client_app` and `api_key` for the app role; the app role keeps `UPDATE` on `namespace`, which `SELECT ... FOR SHARE` needs (D17 write fence), granted at column level on `status` and `frozen_at` only, so no context (in particular a namespace-only one under D24) can rewrite `client_app_id`, `external_key`, or `id`. `UNIQUE (client_app_id, external_key)`. `namespace.status` includes `purging` from the start (O11 is approved async, so P1-44 needs no extra migration).
+Tests first: `test_namespace_rows_invisible_under_other_client_app_context`, `test_namespace_visible_with_only_namespace_context`, `test_namespace_context_does_not_expose_sibling_namespaces` (same client app, other namespace stays invisible), `test_empty_context_sees_no_namespaces`, `test_app_role_cannot_insert_api_key`, `test_app_role_can_lock_own_namespace_for_share` (under both a client-app context and a namespace-only context), `test_app_role_cannot_update_namespace_client_app_id`, up/down/up.
 Verify: GATE+I.
 
 **P1-09: core/auth: keys and client apps.** `python-coder`. Depends on: P1-08.
@@ -193,13 +223,13 @@ Tests first (unit): `test_generated_key_has_256_bits_entropy_and_prefix`, `test_
 Verify: GATE+I.
 
 **P1-10: core/tenancy: namespaces.** `python-coder`. Depends on: P1-08.
-Files: `qumind/core/tenancy/{schemas.py,repo.py,service.py,errors.py}`. `ensure_namespace` is an idempotent upsert. Also `get_by_external_key(client_app_id, key)`, `freeze`, `unfreeze`, `require_active` (O4 default).
-Tests first: `test_ensure_namespace_is_idempotent`, `test_namespace_of_other_client_app_is_not_found`, `test_frozen_namespace_require_active_raises_namespace_frozen`, `test_freeze_preserves_data`, plus cross-client read, update, and delete isolation.
+Files: `qumind/core/tenancy/{schemas.py,repo.py,service.py,errors.py}`. `ensure_namespace` is an idempotent upsert. Also `get_by_external_key(client_app_id, key)`, `freeze`, `unfreeze`, `require_active` (O4 default), and the **namespace write fence** (D17): `acquire_write_fence(namespace_id)` runs `SELECT status ... FOR SHARE` as the first statement of a write transaction and raises `NamespacePurging` if the row is missing or `purging`. The fence must work when the transaction sets only `app.namespace_id` (worker and sweeper context, D24). Every later namespaced write (P1-21, P1-27, P1-29, P1-40, P1-41, P1-43, metering in P1-18) opens its transaction through it. A `purging` namespace resolves as not found (`404`).
+Tests first: `test_ensure_namespace_is_idempotent`, `test_namespace_of_other_client_app_is_not_found`, `test_frozen_namespace_require_active_raises_namespace_frozen`, `test_freeze_preserves_data`, `test_write_fence_rejects_purging_namespace`, `test_write_fence_rejects_missing_namespace`, `test_write_fence_allows_frozen_namespace`, `test_write_fence_works_with_only_namespace_context`, plus cross-client read, update, and delete isolation.
 Verify: GATE+I.
 
 **P1-11: API skeleton: errors, auth, limits, health.** `python-coder`. Depends on: P1-09, P1-10.
-Files: `qumind/api/{app.py,errors.py,deps.py,middleware.py}`, `qumind/api/v1/__init__.py`. Includes the envelope model, exception mapping, request-id middleware, body-size limit (`413`), Bearer auth dependency, `/healthz`, and `/readyz` (DB, Redis, and model servers reachable).
-Tests first: `test_error_envelope_shape`, `test_system_message_hidden_in_production`, `test_message_never_contains_exception_text`, `test_missing_or_invalid_key_returns_401`, `test_oversized_body_returns_413`, `test_readyz_returns_503_when_db_down`.
+Files: `qumind/api/{app.py,errors.py,deps.py,middleware.py}`, `qumind/api/v1/__init__.py`. Includes the envelope model, exception mapping, request-id middleware, body-size limit (`413`), the D19 validation mapping (unparseable body → `400`; well-formed but invalid → `422`, overriding FastAPI's default of `422` for both), Bearer auth dependency, `/healthz`, and `/readyz` (DB, Redis, and model servers reachable).
+Tests first: `test_error_envelope_shape`, `test_system_message_hidden_in_production`, `test_message_never_contains_exception_text`, `test_missing_or_invalid_key_returns_401`, `test_oversized_body_returns_413`, `test_unparseable_json_returns_400`, `test_schema_violation_returns_422`, `test_readyz_returns_503_when_db_down`.
 Verify: GATE.
 
 **P1-12: Namespace routes and OpenAPI snapshot.** `python-coder`. Depends on: P1-11.
@@ -230,13 +260,19 @@ Tests first: `test_valid_first_response`, `test_repairs_once_then_succeeds`, `te
 Verify: GATE.
 
 **P1-17: Migration 0003: usage_event.** `db-migration-specialist`. Depends on: P1-08.
-Files: `migrations/versions/<date>_0003_create_usage_event.py` (A4: nullable `job_id` and `document_id` with a CHECK; `bigint cost_micros`; `currency`; RLS; index on `(namespace_id, job_id)`), `qumind/core/metering/models.py`.
-Tests first: up/down/up, `test_usage_event_rls_isolation`, `test_cost_column_is_bigint`.
+Files: `migrations/versions/<date>_0003_create_usage_event.py`, `qumind/core/metering/models.py`. Schema per D20 (spec §6.3):
+- `source text NOT NULL` with `CHECK (source IN ('job', 'indexing'))`, mapped to a `StrEnum` in the model.
+- A source-based CHECK: `job` ⇒ `job_id` and `job_attempt` NOT NULL, `document_id`, `document_key`, and `collection_key` NULL; `indexing` ⇒ `document_id`, `document_key`, and `collection_key` NOT NULL, `job_id` and `job_attempt` NULL (D20, D22).
+- `document_id uuid` with **no foreign key** (ledger semantics). `document_key text` and `collection_key text` are snapshots of the document's and its collection's external keys (D22).
+- `job_id` gets its foreign key to `job` in **0007** (the `job` table doesn't exist yet at 0003); `namespace_id` gets a foreign key, plus RLS.
+- `bigint cost_micros`, `currency`, indexes on `(namespace_id, job_id)` and `(namespace_id, document_id)`.
+
+Tests first: up/down/up, `test_usage_event_rls_isolation`, `test_cost_column_is_bigint`, `test_check_rejects_job_row_with_document_id`, `test_check_rejects_indexing_row_without_document_key`, `test_check_rejects_indexing_row_without_collection_key`, `test_check_rejects_job_row_with_collection_key`, `test_document_id_has_no_foreign_key`.
 Verify: GATE+I.
 
 **P1-18: core/metering service.** `python-coder`. Depends on: P1-16, P1-17.
-Files: `qumind/core/metering/{schemas.py,repo.py,service.py,cost.py}`. Integer cost math (rate in micros per 1M tokens, rounded half up, no floats). Implements `UsageRecorder` bound to `(namespace_id, job_id | document_id)`. Provides `summarize_job(namespace_id, job_id)` (O6 default).
-Tests first: `test_cost_is_integer_and_rounds_half_up`, `test_unknown_model_rate_records_zero_cost_with_warning`, `test_summarize_job_totals_by_role`, plus isolation read, update, and delete.
+Files: `qumind/core/metering/{schemas.py,repo.py,service.py,cost.py}`. Integer cost math (rate in micros per 1M tokens, rounded half up, no floats). Implements `UsageRecorder` bound to a typed source: `JobUsage(namespace_id, job_id, job_attempt)` or `IndexingUsage(namespace_id, document_id, document_key, collection_key)` (D20, D22), so a row can't be built with the wrong combination. Writes go through the write fence (P1-10). Provides `summarize_job(namespace_id, job_id)` (O6 default).
+Tests first: `test_cost_is_integer_and_rounds_half_up`, `test_unknown_model_rate_records_zero_cost_with_warning`, `test_summarize_job_totals_by_role`, `test_indexing_usage_records_source_document_key_and_collection_key`, plus isolation read, update, and delete.
 Verify: GATE+I.
 
 **P1-19: Prompt loader and source blocks.** `rag-engineer`. Depends on: P1-15.
@@ -247,18 +283,18 @@ Verify: GATE.
 ### M1.4 Documents and ingestion
 
 **P1-20: Migration 0004: collection, document, document_file.** `db-migration-specialist`. Depends on: P1-08.
-Files: `migrations/versions/<date>_0004_create_documents.py` (A3 columns; uniques per spec; btree `(namespace_id, collection_id)`; RLS on all three), `qumind/core/documents/models.py`.
-Tests first: up/down/up, RLS isolation per table.
+Files: `migrations/versions/<date>_0004_create_documents.py` (A3 columns; uniques per spec; btree `(namespace_id, collection_id)`; also the `storage_deletion` outbox table (D18): `namespace_id NOT NULL` with a foreign key and RLS, `storage_prefix`, `attempts`, `next_attempt_at`, `last_error`, and an index on `(next_attempt_at)`; RLS on all four tables), `qumind/core/documents/models.py`.
+Tests first: up/down/up, RLS isolation per table (including `storage_deletion`).
 Verify: GATE+I.
 
 **P1-21: core/documents: collections and document upsert semantics.** `python-coder`. Depends on: P1-20.
-Files: `qumind/core/documents/{schemas.py,repo.py,service.py,errors.py,hashing.py}`. `PathSegment{key,title,sort_order}`. Upsert returns an outcome (A9). Stale `source_updated_at` is ignored. A metadata-only change doesn't re-index. Size limits are enforced.
-Tests first: `test_unchanged_content_hash_is_noop`, `test_metadata_change_does_not_request_reindex`, `test_older_source_updated_at_is_ignored`, `test_oversized_document_rejected`, `test_delete_collection_hard_deletes_documents`, plus isolation read, update, and delete.
+Files: `qumind/core/documents/{schemas.py,repo.py,service.py,errors.py,hashing.py}`. `PathSegment{key,title,sort_order}`. Upsert returns an outcome (A9 plus `reindex_queued`, D16), with the spec §6.4 rule 6 precedence. Stale `source_updated_at` is ignored. A metadata-only change doesn't re-index, unless the document is `failed` or `content_hash != indexed_content_hash`; then it re-queues, sets `pending`, and clears `index_error`. Size limits are enforced (`413`, D19). Writes go through the write fence (P1-10). Document and collection deletes are hard deletes, and in the same transaction they write exactly one `storage_deletion` row for the deleted document's or collection's storage prefix (D18, B10). Usage rows are never touched.
+Tests first: `test_unchanged_content_hash_on_indexed_document_is_noop`, `test_metadata_change_does_not_request_reindex`, `test_same_content_on_failed_document_returns_reindex_queued`, `test_same_content_while_hash_differs_from_indexed_returns_reindex_queued`, `test_outcome_precedence`, `test_stale_put_on_failed_document_is_ignored`, `test_older_source_updated_at_is_ignored`, `test_oversized_document_rejected_with_413`, `test_delete_collection_hard_deletes_documents`, `test_delete_writes_storage_deletion_in_same_transaction`, `test_delete_keeps_usage_events`, plus isolation read, update, and delete (including the `storage_deletion` repo).
 Verify: GATE+I.
 
 **P1-22: FileStore.** `python-coder`. Depends on: P1-03.
 Files: `qumind/core/documents/storage.py` (B10).
-Tests first: `test_put_get_delete_roundtrip`, `test_delete_prefix_removes_only_that_namespace`, `test_storage_key_rejects_path_traversal`.
+Tests first: `test_put_get_delete_roundtrip`, `test_delete_prefix_removes_only_that_namespace`, `test_delete_prefix_removes_only_that_document_or_collection`, `test_delete_missing_prefix_is_noop`, `test_storage_key_rejects_path_traversal`.
 Verify: GATE.
 
 **P1-23: Parsers: markdown, text, PDF.** `rag-engineer`. Depends on: P1-03, O3.
@@ -267,7 +303,7 @@ Tests first: `test_markdown_yields_heading_tree`, `test_pdf_extracts_text_per_pa
 Verify: GATE.
 
 **P1-24: Structure-aware chunker.** `rag-engineer`. Depends on: P1-23.
-Files: `qumind/core/ingestion/{chunker.py,tokens.py}` (B6). Splits on headings, then paragraphs; targets 300 to 800 tokens with overlap from config; keeps the heading trail and document path; enforces max chunks per document.
+Files: `qumind/core/ingestion/{chunker.py,tokens.py}` (B6). Splits on headings, then paragraphs; targets 300 to 800 tokens with overlap from config; keeps the heading trail and document path; enforces max chunks per document by raising `TooManyChunks` (never truncating), which P1-27 records as `index_error` code `too_many_chunks` (D19).
 Tests first: `test_chunks_never_cross_top_level_headings`, `test_chunk_token_counts_within_bounds`, `test_overlap_applied`, `test_too_many_chunks_raises`, `test_indonesian_text_chunks_cleanly`.
 Verify: GATE.
 
@@ -282,18 +318,24 @@ Tests first: `test_dimension_mismatch_fails_fast`, `test_embedding_model_stored_
 Verify: GATE+I.
 
 **P1-27: Indexing orchestrator (without topics).** `python-coder` (with `rag-engineer` review). Depends on: P1-21, P1-24, P1-26, P1-18.
-Files: `qumind/core/ingestion/service.py`: `index_document(namespace_id, document_id, expected_hash)`. Parse, chunk, embed, write new chunks, atomic swap (B17), then status. A stale task is a no-op. Failures go to `failed` with `index_error`. Usage is metered against `document_id`.
-Tests first (integration): `test_unchanged_content_hash_makes_zero_embed_calls`, `test_previous_version_served_until_swap`, `test_stale_index_task_is_noop`, `test_parse_failure_marks_document_failed`.
+Files: `qumind/core/ingestion/service.py`: `index_document(namespace_id, document_id, expected_hash)`. Parse, chunk, embed, write new chunks, atomic swap (B17), then status.
+- Runs for one document are serialized (a transaction-scoped advisory lock keyed on `document_id`). A task is a no-op if `expected_hash` is already the `indexed_content_hash` or is no longer the `content_hash`. This makes D16 re-queues safe to repeat.
+- Failures go to `failed` with `index_error` (`too_many_chunks` per D19), and the run deletes the chunks it wrote.
+- Writes go through the write fence (P1-10), so a purge stops indexing.
+- Usage is metered with `IndexingUsage(document_id, document_key, collection_key)` (D20, D22).
+
+Tests first (integration): `test_unchanged_content_hash_makes_zero_embed_calls`, `test_previous_version_served_until_swap`, `test_stale_index_task_is_noop`, `test_duplicate_task_for_indexed_hash_is_noop`, `test_concurrent_runs_for_same_document_do_not_duplicate_chunks`, `test_parse_failure_marks_document_failed`, `test_too_many_chunks_marks_failed_without_truncation`, `test_failed_run_leaves_no_partial_chunks`, `test_reindex_after_failure_succeeds`, `test_indexing_aborts_when_namespace_purging`.
 Verify: GATE+I.
 
 **P1-28: Collection and document routes (inline content).** `python-coder`. Depends on: P1-21, P1-27.
 Files: `qumind/api/v1/{collections.py,documents.py}`, `qumind/core/jobs/queue.py` (`TaskQueue` Protocol plus `InMemoryTaskQueue`, which tests use), OpenAPI snapshot.
-Tests first: `test_put_document_enqueues_index_once`, `test_put_unchanged_document_returns_unchanged`, `test_document_in_other_namespace_returns_404`, `test_delete_document_hard_deletes_chunks`, snapshot.
+The `outcome` enum includes `reindex_queued` and is documented as extensible (D16). `DELETE` routes enqueue the stored-file cleanup task after commit (D18).
+Tests first: `test_put_document_enqueues_index_once`, `test_put_unchanged_document_returns_unchanged`, `test_put_failed_document_with_same_content_reenqueues_and_returns_reindex_queued`, `test_document_in_other_namespace_returns_404`, `test_delete_document_hard_deletes_chunks`, `test_delete_document_enqueues_file_cleanup_after_commit`, snapshot.
 Verify: GATE+I and snapshot check.
 
 **P1-29: File upload.** `python-coder`. Depends on: P1-22, P1-28.
-Files: `qumind/api/v1/files.py` (multipart), service methods in `core/documents` (A10), mime allow-list.
-Tests first: `test_upload_pdf_stores_file_and_enqueues_index`, `test_upload_over_limit_returns_413`, `test_unsupported_type_returns_415`.
+Files: `qumind/api/v1/files.py` (multipart), service methods in `core/documents` (A10), mime allow-list, and the D18 cleanup step `delete_stored_files(namespace_id, storage_deletion_id)` in `core/documents/service.py`. The cleanup step deletes the prefix, then deletes the outbox row. It is idempotent, and on failure it bumps `attempts` and `next_attempt_at`. File writes hold the write fence across the file write and the row insert. Replacing the content source (a new file, or inline `content` replacing a file) keeps the previous original file and its `document_file` row, marked as no longer current (D21). Only a document or collection delete (through its prefix) or a purge removes it.
+Tests first: `test_upload_pdf_stores_file_and_enqueues_index`, `test_upload_over_limit_returns_413`, `test_unsupported_type_returns_415`, `test_malformed_multipart_returns_400`, `test_delete_document_removes_stored_files`, `test_delete_collection_removes_stored_files`, `test_file_cleanup_is_idempotent`, `test_file_cleanup_failure_keeps_outbox_row_for_retry`, `test_replacing_file_keeps_previous_original`, `test_delete_document_removes_replaced_files_too`.
 Verify: GATE+I and snapshot check.
 
 **P1-30: HTTPS file fetch (SSRF-safe).** `python-coder`. Depends on: P1-29.
@@ -343,23 +385,34 @@ Verify: GATE+I.
 ### M1.7 Jobs, worker, webhooks, purge
 
 **P1-38: Migration 0007: job, webhook_delivery, sweeper functions.** `db-migration-specialist`. Depends on: P1-17.
-Files: `migrations/versions/<date>_0007_create_jobs.py` (`UNIQUE (client_app_id, idempotency_key)`, a `request_fingerprint` column for A6, RLS, `SECURITY DEFINER` functions per B16 with `search_path` pinned), `qumind/core/jobs/models.py`.
-Tests first: up/down/up, RLS isolation, `test_sweeper_function_returns_only_ids_and_namespace_ids`.
+Files: `migrations/versions/<date>_0007_create_jobs.py`, `qumind/core/jobs/models.py`. Contents:
+- `UNIQUE (client_app_id, idempotency_key)` and a `request_fingerprint` column for A6.
+- `status` includes the internal `cancelled` (D17).
+- The `usage_event.job_id → job.id` foreign key (D20, deferred from 0003).
+- RLS.
+- `SECURITY DEFINER` functions per B16, including due `storage_deletion` rows (D18), with `search_path` pinned.
+
+Tests first: up/down/up, RLS isolation, `test_sweeper_function_returns_only_ids_and_namespace_ids`, `test_usage_event_job_fk_enforced`.
 Verify: GATE+I.
 
 **P1-39: Pipeline contract and registry.** `python-coder`. Depends on: P1-16, P1-35.
-Files: `qumind/core/jobs/{pipeline.py,registry.py}` (B11, A7), `tests/fakes/echo_pipeline.py` (B22). `PipelineContext` carries namespace_id, job_id, gateway, retrieval, recorder, and a logger.
-Tests first: `test_registry_loads_entry_points`, `test_duplicate_pipeline_name_rejected`, `test_echo_pipeline_runs_with_context`.
+Files: `qumind/core/jobs/{pipeline.py,registry.py}` (B11, A7), `tests/fakes/echo_pipeline.py` (B22). `PipelineContext` carries namespace_id, job_id, gateway, retrieval, recorder, a logger, and `checkpoint()`. Pipelines call `checkpoint()` at step boundaries; it raises `JobCancelled` when the namespace is `purging` (D17).
+Tests first: `test_registry_loads_entry_points`, `test_duplicate_pipeline_name_rejected`, `test_echo_pipeline_runs_with_context`, `test_checkpoint_raises_when_namespace_purging`.
 Verify: GATE.
 
 **P1-40: Job service.** `python-coder`. Depends on: P1-38, P1-39, P1-10.
-Files: `qumind/core/jobs/{schemas.py,repo.py,service.py,errors.py}`. Submit applies `require_active`, input validation through the registry, `prevalidate`, and the idempotency rules from A6. State transitions and attempts are tracked.
-Tests first: `test_same_idempotency_key_returns_same_job`, `test_same_key_other_namespace_conflicts`, `test_same_key_different_body_conflicts`, `test_frozen_namespace_rejects_new_jobs`, `test_invalid_transition_rejected`, plus isolation read, update, and delete.
+Files: `qumind/core/jobs/{schemas.py,repo.py,service.py,errors.py}`. Submit applies `require_active`, input validation through the registry, `prevalidate`, and the idempotency rules from A6. Value-level limit violations return `422 invalid_job_input` (D19). State transitions and attempts are tracked, including `queued|running → cancelled`, the only write the fence allows while `purging` (D17). Every job write goes through the write fence (P1-10).
+Tests first: `test_same_idempotency_key_returns_same_job`, `test_same_key_other_namespace_conflicts`, `test_same_key_different_body_conflicts`, `test_frozen_namespace_rejects_new_jobs`, `test_invalid_transition_rejected`, `test_job_write_rejected_when_namespace_purging`, `test_cancel_allowed_when_namespace_purging`, plus isolation read, update, and delete.
 Verify: GATE+I.
 
 **P1-41: arq adapter and worker entrypoint.** `python-coder`. Depends on: P1-40, P1-27. Check B1 before adding the dependency.
-Files: `qumind/core/jobs/arq_queue.py`, `qumind/worker/{main.py,tasks.py}` (thin: `index_document`, `fetch_file`, `run_job`, `deliver_webhook`, `purge_namespace`, `sweep`). Messages carry `namespace_id`. `run_job`: up to 3 attempts on transient errors, then `model_unavailable`. Runtime `content_not_ready` check.
-Tests first (integration, Redis testcontainer): `test_run_job_succeeds_and_records_output`, `test_transient_failures_retry_then_model_unavailable`, `test_job_on_unindexed_collection_fails_content_not_ready`, `test_sweeper_requeues_stale_queued_jobs`.
+Files: `qumind/core/jobs/arq_queue.py`, `qumind/worker/{main.py,tasks.py}` (thin: `index_document`, `fetch_file`, `delete_stored_files`, `run_job`, `deliver_webhook`, `purge_namespace`, `sweep`). Messages carry `namespace_id`. Details:
+- `run_job`: up to 3 attempts on transient errors, then `model_unavailable`. Runtime `content_not_ready` check.
+- A configured per-attempt job timeout (`QUMIND_JOB_TIMEOUT_S`) defines the running attempt's lease (D17).
+- `core.jobs` checks the namespace status before each attempt and before writing output. On `purging` it marks the job `cancelled` and sends no webhook.
+- The sweeper skips `purging` namespaces and re-enqueues due `storage_deletion` rows.
+
+Tests first (integration, Redis testcontainer): `test_run_job_succeeds_and_records_output`, `test_transient_failures_retry_then_model_unavailable`, `test_job_on_unindexed_collection_fails_content_not_ready`, `test_sweeper_requeues_stale_queued_jobs`, `test_sweeper_requeues_due_storage_deletions`, `test_attempt_past_lease_is_treated_as_stopped`.
 Verify: GATE+I.
 
 **P1-42: Job routes.** `python-coder`. Depends on: P1-41.
@@ -373,8 +426,14 @@ Tests first: `test_signature_verifies_with_client_secret`, `test_receiver_reject
 Verify: GATE+I.
 
 **P1-44: Namespace purge.** `python-coder` (with `db-migration-specialist` review). Depends on: P1-41, P1-22, O11.
-Files: `DELETE /v1/namespaces/{ns}` in `qumind/api/v1/namespaces.py`; purge service in `qumind/core/tenancy/service.py` (admin role, explicit `namespace_id` filters, FK-ordered hard delete, file prefix delete, queued jobs cancelled, pending webhooks dropped). A migration for the `purging` status is needed only if O11 is async.
-Tests first: `test_purge_deletes_all_rows_and_files`, `test_purge_leaves_other_namespaces_untouched`, `test_purged_namespace_returns_404`, `test_put_during_purge_returns_409_namespace_purging`.
+Files: `DELETE /v1/namespaces/{ns}` in `qumind/api/v1/namespaces.py`; purge service in `qumind/core/tenancy/service.py`. No migration (`purging` exists since 0002). The purge sequence follows spec §6.13 (D15, D17):
+1. Set `purging`; the namespace returns `404` and new work is rejected.
+2. Cancel queued jobs and drop pending webhook deliveries.
+3. Wait until no job is `running`, bounded by each attempt's lease.
+4. Delete phase, as the admin role with explicit `namespace_id` filters: one transaction takes `FOR UPDATE` on the namespace row and hard-deletes every namespaced row in foreign-key order (usage before jobs). Then delete the file prefix (idempotent). Then delete the namespace row.
+5. Resume from `purging` after a crash.
+
+Tests first: `test_purge_deletes_all_rows_and_files`, `test_purge_leaves_other_namespaces_untouched`, `test_purged_namespace_returns_404`, `test_put_during_purge_returns_409_namespace_purging`, `test_queued_jobs_cancelled_without_webhook`, `test_running_job_stops_at_step_boundary_without_webhook`, `test_purge_waits_for_running_jobs_bounded_by_lease`, `test_no_namespaced_row_lands_after_delete_phase_starts` (concurrent writer blocked on the fence, then aborts), `test_purge_resumes_after_crash_between_steps`.
 Verify: GATE+I and snapshot check.
 
 **P1-45: Rate limiting.** `python-coder`. Depends on: P1-11, P1-41.
@@ -414,8 +473,8 @@ Verify: GATE+I, combined coverage, EVAL, the `qa-gatekeeper` checklist, the voca
 P2-01 to P2-07 can start once **M1.3 and M1.6** are done. They don't need webhooks. P2-08 and later need M1.7.
 
 **P2-01: Assessment schemas.** `rag-engineer`. Depends on: P1-39.
-Files: `qumind/pipelines/assessment/{__init__.py,schemas.py}`. Input with limits (A11); output as a discriminated union per `question_type` with the answer-key shapes from spec §6.8; `shortfall`; `prompt_version`; `usage`.
-Tests first: `test_multiple_choice_requires_exactly_one_correct_choice`, `test_options_between_2_and_6`, `test_fill_in_the_blank_requires_single_blank_marker`, `test_question_count_over_max_rejected`, `test_output_requires_topic_and_source_ids`.
+Files: `qumind/pipelines/assessment/{__init__.py,config.py,schemas.py}`. `config.py` holds `AssessmentSettings` (on the core settings base, env prefix `QUMIND_ASSESSMENT_`) with `max_question_count` (default 50, D23) and the other assessment-only tunables (dedup threshold, minimum survivor share, regeneration rounds). Input with limits (A11), where `question_count` above `max_question_count` fails input validation (`422 invalid_job_input`); output as a discriminated union per `question_type` with the answer-key shapes from spec §6.8; `shortfall`; `prompt_version`; `usage`.
+Tests first: `test_multiple_choice_requires_exactly_one_correct_choice`, `test_options_between_2_and_6`, `test_fill_in_the_blank_requires_single_blank_marker`, `test_question_count_over_max_rejected`, `test_max_question_count_defaults_to_50_and_reads_assessment_env`, `test_output_requires_topic_and_source_ids`.
 Verify: GATE.
 
 **P2-02: Assessment retrieval planning.** `rag-engineer`. Depends on: P2-01, P1-36, P1-37.
@@ -522,6 +581,6 @@ Rough size: Phase 1 is about 51 tasks, or 35 to 45 engineer-days. Phase 2 is abo
 - `similarity` retrieval, hybrid full-text search, the `reranker` role implementation, and the `doc_qa`, `summarize`, and `extract` pipelines (spec §8.3). The `reranker` role exists in the config enum only.
 - Essay or open-ended questions and AI grading; storing end-user data; billing or invoicing; an admin UI; self-serve signup (spec §2 non-goals).
 - Image or OCR extraction from PDFs; Docling; S3-compatible storage; background re-embedding for a model change. The design allows for each, but none is built.
-- Indexing webhooks (clients poll `GET .../status`). Data-retention TTL jobs (pending O5).
+- Indexing webhooks (clients poll `GET .../status`). Data-retention TTL jobs (none in Phase 1 per O5/D11).
 - Any client integration or client-specific mapping (client repos only).
 - Production deployment topology and scaling (spec §10, later).

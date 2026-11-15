@@ -1,0 +1,486 @@
+{
+  "components": {
+    "schemas": {
+      "ErrorEnvelope": {
+        "additionalProperties": false,
+        "description": "Every error response body.",
+        "properties": {
+          "code": {
+            "description": "Stable snake_case error code",
+            "examples": [
+              "namespace_frozen"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Structured detail",
+            "title": "Data"
+          },
+          "message": {
+            "description": "Client-safe sentence",
+            "examples": [
+              "This namespace is frozen and cannot run jobs"
+            ],
+            "title": "Message",
+            "type": "string"
+          },
+          "server_time": {
+            "description": "Server time, UTC",
+            "examples": [
+              "2026-11-15T10:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "Server Time",
+            "type": "string"
+          },
+          "system_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Diagnostic detail; omitted when QUMIND_ENV is production",
+            "title": "System Message"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "server_time"
+        ],
+        "title": "ErrorEnvelope",
+        "type": "object"
+      },
+      "NamespaceResponse": {
+        "additionalProperties": false,
+        "description": "A namespace as the client sees it. Internal ids and the purge state are never exposed.",
+        "properties": {
+          "created_at": {
+            "description": "Creation time (UTC)",
+            "examples": [
+              "2026-11-15T09:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "frozen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was frozen (UTC); null unless frozen",
+            "examples": [
+              "2026-11-15T10:00:00Z"
+            ],
+            "title": "Frozen At"
+          },
+          "namespace": {
+            "description": "The client-supplied namespace key",
+            "examples": [
+              "org-42"
+            ],
+            "title": "Namespace",
+            "type": "string"
+          },
+          "status": {
+            "description": "`frozen` namespaces keep their data and accept ingestion but reject new jobs",
+            "enum": [
+              "active",
+              "frozen"
+            ],
+            "examples": [
+              "active"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "namespace",
+          "status",
+          "frozen_at",
+          "created_at"
+        ],
+        "title": "NamespaceResponse",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "description": "Client app API key",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Qumind",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/healthz": {
+      "get": {
+        "description": "Returns 200 while the process runs.",
+        "operationId": "healthz_healthz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Healthz Healthz Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Liveness probe",
+        "tags": [
+          "operations"
+        ]
+      }
+    },
+    "/readyz": {
+      "get": {
+        "description": "Returns 200 when the database, Redis and every model server are reachable, otherwise 503 with the per-dependency status.",
+        "operationId": "readyz_readyz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_ready`: a dependency is unavailable; `data.checks` lists each"
+          }
+        },
+        "summary": "Readiness probe",
+        "tags": [
+          "operations"
+        ]
+      }
+    },
+    "/v1/namespaces/{namespace}": {
+      "put": {
+        "description": "Creates the namespace if it does not exist and otherwise returns it unchanged. Safe to repeat: it never changes the status of an existing namespace, so a frozen namespace stays frozen.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** Keys are scoped to your client app; the same key under another client app is a different namespace. The call takes no request body.\n\n**Side effects.** Inserts one namespace row on first call; none afterwards.\n\n**Errors.** `409 namespace_purging` while a previous namespace under this key is still being deleted; retry after the deletion finishes.",
+        "operationId": "put_namespace_v1_namespaces__namespace__put",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamespaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_purging`: the namespace is being deleted; retry later"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ensure a namespace exists",
+        "tags": [
+          "namespaces"
+        ]
+      }
+    },
+    "/v1/namespaces/{namespace}/freeze": {
+      "post": {
+        "description": "Marks the namespace `frozen`: its data is kept and ingestion still works, but new jobs are rejected with `409 namespace_frozen`. Freezing a frozen namespace is a no-op that returns the current state.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). A namespace being deleted is also `404`.\n\n**Side effects.** Sets `status` to `frozen` and records `frozen_at` the first time.\n\n**Errors.** `404 namespace_not_found`.",
+        "operationId": "freeze_namespace_v1_namespaces__namespace__freeze_post",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamespaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_not_found`: no such namespace for this client app (including namespaces of other client apps and namespaces being deleted)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Freeze a namespace",
+        "tags": [
+          "namespaces"
+        ]
+      }
+    },
+    "/v1/namespaces/{namespace}/unfreeze": {
+      "post": {
+        "description": "Returns a frozen namespace to `active` so it accepts new jobs again. Unfreezing an active namespace is a no-op that returns the current state.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). A namespace being deleted is also `404`.\n\n**Side effects.** Sets `status` to `active` and clears `frozen_at`.\n\n**Errors.** `404 namespace_not_found`.",
+        "operationId": "unfreeze_namespace_v1_namespaces__namespace__unfreeze_post",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamespaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_not_found`: no such namespace for this client app (including namespaces of other client apps and namespaces being deleted)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unfreeze a namespace",
+        "tags": [
+          "namespaces"
+        ]
+      }
+    }
+  }
+}

@@ -16,10 +16,12 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_EMBEDDING_DIMENSIONS = 1024
-DEFAULT_MAX_QUESTION_COUNT = 50
 DEFAULT_MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
 DEFAULT_MAX_CHUNKS_PER_DOCUMENT = 2000
 DEFAULT_MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
+DEFAULT_API_HOST = "127.0.0.1"
+DEFAULT_API_PORT = 8000
+MAX_PORT = 65535
 DEFAULT_ROLE_CONCURRENCY = 4
 DEFAULT_ROLE_TIMEOUT_S = 120.0
 
@@ -93,13 +95,15 @@ class Settings(BaseSettings):
     admin_database_url: SecretStr
     redis_url: SecretStr
 
+    api_host: str = Field(default=DEFAULT_API_HOST, min_length=1)
+    api_port: int = Field(default=DEFAULT_API_PORT, ge=1, le=MAX_PORT)
+
     models: dict[ModelRole, ModelRoleSettings] = Field(default_factory=dict)
     embedding_dimensions: int = Field(default=DEFAULT_EMBEDDING_DIMENSIONS, ge=1)
     cost_currency: str = Field(default="USD", min_length=3, max_length=3)
 
     max_document_bytes: int = Field(default=DEFAULT_MAX_DOCUMENT_BYTES, ge=1)
     max_chunks_per_document: int = Field(default=DEFAULT_MAX_CHUNKS_PER_DOCUMENT, ge=1)
-    max_question_count: int = Field(default=DEFAULT_MAX_QUESTION_COUNT, ge=1)
     max_request_body_bytes: int = Field(default=DEFAULT_MAX_REQUEST_BODY_BYTES, ge=1)
 
     api_key_pepper: SecretStr

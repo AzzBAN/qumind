@@ -24,7 +24,7 @@
 
 - Chunking is structure-aware (headings → paragraphs), 300–800 tokens, small overlap. Every chunk keeps its document `path`.
 - Every vector row stores `embedding_model`. Never mix embedding models in one similarity query; filter by the active model.
-- Re-indexing is idempotent and keyed by `content_hash`. Unchanged content is never re-embedded.
+- Re-indexing is idempotent and keyed by `content_hash`. Already indexed, unchanged content is never re-embedded (a `failed` document is re-queued, spec D16).
 - Topic merge uses embedding similarity within a collection. Merged topics get an alias (`old_id → new_id`); topic IDs returned to clients are always canonical.
 
 ## Retrieval

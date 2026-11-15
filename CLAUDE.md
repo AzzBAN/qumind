@@ -135,7 +135,7 @@ Education terms (question, answer key, difficulty) are allowed **only** inside `
 
 ## Multi-Namespace Isolation (MANDATORY)
 
-- Control-plane tables `client_app` and `api_key` have no `namespace_id` and no RLS (the app role has SELECT only; the admin CLI writes them). `namespace` is RLS-scoped on `client_app_id` (`app.client_app_id`). Every other row carries `namespace_id NOT NULL`.
+- Control-plane tables `client_app` and `api_key` have no `namespace_id` and no RLS (the app role has SELECT only; the admin CLI writes them). `namespace` is RLS-scoped on `client_app_id` (`app.client_app_id`) or its own `id` (`app.namespace_id`), so worker contexts can see their own namespace row (D24). Every other row carries `namespace_id NOT NULL`.
 - Every repo method takes `namespace_id` explicitly and filters by it — **even though** Postgres RLS also enforces it (`app.namespace_id` set per transaction). Defense in depth; never rely on RLS alone.
 - Vector search filters by `namespace_id` **and** the caller's explicit collection allow-list **before** similarity ranking. Never widen the allow-list.
 - Resolve `client_app → namespace` on every request; a namespace of another client app returns **404**, not 403.
@@ -168,7 +168,7 @@ API error JSON shape: `code` (snake_case), `message` (client-safe), optional `sy
 
 - Alembic migrations are **hand-written and reviewed**; autogenerate is a draft at most. Always implement `downgrade()`.
 - Use `IF NOT EXISTS` / `IF EXISTS`; create indexes (btree + HNSW) in the same migration as the table.
-- Every namespaced table gets RLS enabled + policy on `NULLIF(current_setting('app.namespace_id', true), '')::uuid` (fails closed when unset; `namespace` uses `app.client_app_id`).
+- Every namespaced table gets RLS enabled + policy on `NULLIF(current_setting('app.namespace_id', true), '')::uuid` (fails closed when unset; `namespace` uses `app.client_app_id` OR `id = app.namespace_id` (D24)).
 - Store `embedding_model` on every vector row.
 - Money/cost: integers only (`cost_micros`), never `float`/`Decimal` in the DB.
 
