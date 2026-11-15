@@ -1,0 +1,283 @@
+import asyncio
+import uuid
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from qumind.core.db.rls import RlsContext
+from qumind.core.db.session import Database
+from tests.integration.conftest import DbUrls, downgrade_base, upgrade_head
+from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
+
+pytestmark = pytest.mark.integration
+
+INSERT = text(
+    "INSERT INTO usage_event (namespace_id, source, job_id, job_attempt, document_id, "
+    "document_key, collection_key, role, model, input_tokens, output_tokens, duration_ms, "
+    "cost_micros, currency) VALUES (:ns, :source, :job_id, :job_attempt, :document_id, "
+    ":document_key, :collection_key, 'generator', 'm', 1, 2, 3, 4, 'USD')"
+)
+
+
+def _job_row(ns: uuid.UUID, **over: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "ns": ns,
+        "source": "job",
+        "job_id": uuid.uuid4(),
+        "job_attempt": 1,
+        "document_id": None,
+        "document_key": None,
+        "collection_key": None,
+    }
+    return row | over
+
+
+def _indexing_row(ns: uuid.UUID, **over: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "ns": ns,
+        "source": "indexing",
+        "job_id": None,
+        "job_attempt": None,
+        "document_id": uuid.uuid4(),
+        "document_key": "doc",
+        "collection_key": "col",
+    }
+    return row | over
+
+
+@pytest.fixture
+async def world(migrated_db: DbUrls) -> dict[str, uuid.UUID]:
+    async with owner_engine(migrated_db) as eng:
+        app = await seed_client_app(eng, "a")
+        return {
+            "ns_a": await seed_namespace(eng, app, "a"),
+            "ns_b": await seed_namespace(eng, app, "b"),
+        }
+
+
+async def _insert(app_db: Database, ns: uuid.UUID, row: dict[str, Any]) -> None:
+    async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
+        await session.execute(INSERT, row)
+
+
+async def test_usage_event_up_down_up(migrated_db: DbUrls) -> None:
+    await asyncio.to_thread(downgrade_base, migrated_db.owner)
+    await asyncio.to_thread(upgrade_head, migrated_db.owner)
+    await asyncio.to_thread(downgrade_base, migrated_db.owner)
+    await asyncio.to_thread(upgrade_head, migrated_db.owner)
+
+    async with owner_engine(migrated_db) as eng, eng.connect() as conn:
+        found = (await conn.execute(text("SELECT to_regclass('public.usage_event')"))).scalar_one()
+    assert found == "usage_event"
+
+
+async def test_usage_event_rls_isolation(app_db: Database, world: dict[str, uuid.UUID]) -> None:
+    await _insert(app_db, world["ns_a"], _job_row(world["ns_a"]))
+    await _insert(app_db, world["ns_b"], _indexing_row(world["ns_b"]))
+    count = text("SELECT count(*) FROM usage_event")
+
+    async with app_db.unit_of_work(RlsContext(namespace_id=world["ns_a"])) as session:
+        seen_a = (await session.execute(count)).scalar_one()
+    async with app_db.unit_of_work(RlsContext(namespace_id=world["ns_b"])) as session:
+        seen_b = (await session.execute(count)).scalar_one()
+    async with app_db.engine.connect() as conn:
+        seen_unset = (await conn.execute(count)).scalar_one()
+
+    assert (seen_a, seen_b, seen_unset) == (1, 1, 0)
+
+
+async def test_insert_for_other_namespace_rejected_by_rls(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    with pytest.raises(DBAPIError):
+        await _insert(app_db, world["ns_a"], _job_row(world["ns_b"]))
+
+
+async def test_app_role_cannot_update_or_delete_usage_events(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    await _insert(app_db, world["ns_a"], _job_row(world["ns_a"]))
+
+    for sql in ("UPDATE usage_event SET cost_micros = 0", "DELETE FROM usage_event"):
+        with pytest.raises(ProgrammingError):
+            async with app_db.unit_of_work(RlsContext(namespace_id=world["ns_a"])) as session:
+                await session.execute(text(sql))
+
+
+async def test_cost_column_is_bigint(migrated_db: DbUrls) -> None:
+    async with owner_engine(migrated_db) as eng, eng.connect() as conn:
+        data_type = (
+            await conn.execute(
+                text(
+                    "SELECT data_type FROM information_schema.columns "
+                    "WHERE table_name = 'usage_event' AND column_name = 'cost_micros'"
+                )
+            )
+        ).scalar_one()
+    assert data_type == "bigint"
+
+
+async def test_valid_job_and_indexing_rows_accepted(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    ns = world["ns_a"]
+    await _insert(app_db, ns, _job_row(ns))
+    await _insert(app_db, ns, _indexing_row(ns))
+
+
+@pytest.mark.parametrize(
+    ("kind", "override"),
+    [
+        ("job", {"document_id": uuid.uuid4()}),  # job row with document_id
+        ("job", {"collection_key": "col"}),  # job row with collection_key
+        ("job", {"document_key": "doc"}),
+        ("job", {"job_id": None}),
+        ("job", {"job_attempt": None}),
+        ("indexing", {"document_key": None}),  # indexing row without document_key
+        ("indexing", {"collection_key": None}),  # indexing row without collection_key
+        ("indexing", {"document_id": None}),
+        ("indexing", {"job_id": uuid.uuid4()}),
+        ("indexing", {"job_attempt": 1}),
+        ("job", {"source": "other"}),
+    ],
+    ids=[
+        "test_check_rejects_job_row_with_document_id",
+        "test_check_rejects_job_row_with_collection_key",
+        "job_with_document_key",
+        "job_without_job_id",
+        "job_without_job_attempt",
+        "test_check_rejects_indexing_row_without_document_key",
+        "test_check_rejects_indexing_row_without_collection_key",
+        "indexing_without_document_id",
+        "indexing_with_job_id",
+        "indexing_with_job_attempt",
+        "unknown_source",
+    ],
+)
+async def test_check_rejects_inconsistent_rows(
+    app_db: Database, world: dict[str, uuid.UUID], kind: str, override: dict[str, Any]
+) -> None:
+    ns = world["ns_a"]
+    row = (_job_row if kind == "job" else _indexing_row)(ns, **override)
+
+    with pytest.raises(IntegrityError):
+        await _insert(app_db, ns, row)
+
+
+async def test_document_id_has_no_foreign_key(migrated_db: DbUrls) -> None:
+    async with owner_engine(migrated_db) as eng, eng.connect() as conn:
+        fks = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT a.attname FROM pg_constraint c "
+                        "JOIN pg_attribute a ON a.attrelid = c.conrelid "
+                        "AND a.attnum = ANY(c.conkey) "
+                        "WHERE c.conrelid = 'usage_event'::regclass AND c.contype = 'f' "
+                        "ORDER BY a.attname"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    # Only namespace_id has a FK (job_id's FK arrives in migration 0007).
+    assert fks == ["namespace_id"]
+
+
+async def _owner_delete_namespace(eng: AsyncEngine, ns: uuid.UUID) -> None:
+    # Migration 0002 defines no DELETE policy on namespace, so under FORCE RLS even the owner
+    # deletes zero rows. Add one transaction-locally (DDL is transactional) to reach the FK.
+    async with eng.begin() as conn:
+        await conn.execute(text("CREATE POLICY tmp_purge ON namespace FOR DELETE USING (true)"))
+        await conn.execute(
+            text("SELECT set_config('app.namespace_id', :ns, true)"), {"ns": str(ns)}
+        )
+        await conn.execute(text("DELETE FROM namespace WHERE id = :ns"), {"ns": ns})
+        await conn.execute(text("DROP POLICY tmp_purge ON namespace"))
+
+
+async def test_namespace_delete_blocked_while_usage_rows_exist(
+    migrated_db: DbUrls, app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    ns = world["ns_a"]
+    await _insert(app_db, ns, _job_row(ns))
+
+    async with owner_engine(migrated_db) as eng:
+        with pytest.raises(IntegrityError):
+            await _owner_delete_namespace(eng, ns)
+
+        async with eng.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.namespace_id', :ns, true)"), {"ns": str(ns)}
+            )
+            await conn.execute(text("DELETE FROM usage_event"))
+        await _owner_delete_namespace(eng, ns)
+        async with eng.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.namespace_id', :ns, true)"), {"ns": str(ns)}
+            )
+            remaining = (
+                await conn.execute(
+                    text("SELECT count(*) FROM namespace WHERE id = :ns"), {"ns": ns}
+                )
+            ).scalar_one()
+    assert remaining == 0
+
+
+@pytest.mark.parametrize(
+    ("kind", "override"),
+    [
+        ("job", {"job_attempt": 0}),
+        ("job", {"job_attempt": -1}),
+        ("indexing", {"document_key": ""}),
+        ("indexing", {"collection_key": ""}),
+    ],
+    ids=["attempt_zero", "attempt_negative", "empty_document_key", "empty_collection_key"],
+)
+async def test_check_rejects_invalid_attempt_and_empty_keys(
+    app_db: Database, world: dict[str, uuid.UUID], kind: str, override: dict[str, Any]
+) -> None:
+    ns = world["ns_a"]
+    row = (_job_row if kind == "job" else _indexing_row)(ns, **override)
+
+    with pytest.raises(IntegrityError):
+        await _insert(app_db, ns, row)
+
+
+@pytest.mark.parametrize(
+    "column_override",
+    [
+        {"role": ""},
+        {"model": ""},
+        {"currency": "usd"},
+        {"currency": "US"},
+        {"currency": "USDX"},
+        {"currency": ""},
+    ],
+    ids=[
+        "empty_role",
+        "empty_model",
+        "lowercase_currency",
+        "short_currency",
+        "long_currency",
+        "empty_currency",
+    ],
+)
+async def test_check_rejects_invalid_text_columns(
+    app_db: Database, world: dict[str, uuid.UUID], column_override: dict[str, str]
+) -> None:
+    ns = world["ns_a"]
+    values = {"role": "generator", "model": "m", "currency": "USD"} | column_override
+    stmt = text(
+        "INSERT INTO usage_event (namespace_id, source, job_id, job_attempt, role, model, "
+        "input_tokens, output_tokens, duration_ms, cost_micros, currency) "
+        "VALUES (:ns, 'job', :job_id, 1, :role, :model, 1, 2, 3, 4, :currency)"
+    )
+
+    with pytest.raises(IntegrityError):
+        async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
+            await session.execute(stmt, {"ns": ns, "job_id": uuid.uuid4()} | values)
