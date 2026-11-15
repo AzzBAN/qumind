@@ -12,6 +12,9 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from qumind.core.config import Settings
 from qumind.core.db.base import Base
+from qumind.core.db.models_registry import import_all_models
+
+import_all_models()  # populate Base.metadata with every registered model
 
 config = context.config
 target_metadata = Base.metadata

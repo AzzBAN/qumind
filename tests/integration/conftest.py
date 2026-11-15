@@ -1,4 +1,4 @@
-"""Minimal integration harness: pgvector Postgres via testcontainers (P1-07 extends this).
+"""Integration harness: pgvector Postgres via testcontainers.
 
 The container is bootstrapped with ``deploy/sql/bootstrap_roles.sql`` (roles
 ``qumind_owner`` / ``qumind_app``), migrated to head as the owner, and tests connect as the
@@ -14,6 +14,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from pydantic import SecretStr
+from sqlalchemy import text
 from testcontainers.community.postgres import PostgresContainer
 
 from qumind.core.db.engine import create_engine
@@ -122,3 +123,25 @@ async def app_db(migrated_db: DbUrls) -> AsyncIterator[Database]:
         yield db
     finally:
         await db.dispose()
+
+
+_APP_TABLES_SQL = text(
+    "SELECT quote_ident(schemaname) || '.' || quote_ident(tablename) FROM pg_tables "
+    "WHERE schemaname = 'public' AND tablename <> 'alembic_version'"
+)
+
+
+@pytest.fixture(autouse=True)
+async def _clean_tables(migrated_db: DbUrls) -> AsyncIterator[None]:
+    """After each test, TRUNCATE every app table as owner (list derived from the DB)."""
+    yield
+    engine = create_engine(SecretStr(migrated_db.owner), pool_size=1)
+    try:
+        async with engine.begin() as conn:
+            tables = (await conn.execute(_APP_TABLES_SQL)).scalars().all()
+            if tables:
+                # Names come from pg_tables and are quote_ident-ed.
+                sql = f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"
+                await conn.execute(text(sql))
+    finally:
+        await engine.dispose()

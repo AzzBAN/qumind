@@ -18,8 +18,8 @@ CLIENT_APP_SETTING = "app.client_app_id"
 NAMESPACE_SETTING = "app.namespace_id"
 
 _SET_CONTEXT_SQL = text(
-    "SELECT set_config('app.client_app_id', :client_app_id, true), "
-    "set_config('app.namespace_id', :namespace_id, true)"
+    "SELECT set_config(:client_app_setting, :client_app_id, true), "
+    "set_config(:namespace_setting, :namespace_id, true)"
 )
 
 
@@ -63,4 +63,9 @@ class RlsContext:
 
 async def apply_rls_context(session: AsyncSession, context: RlsContext) -> None:
     """Set the transaction-local RLS settings. Must run inside an open transaction."""
-    await session.execute(_SET_CONTEXT_SQL, context.as_params())
+    params = {
+        "client_app_setting": CLIENT_APP_SETTING,
+        "namespace_setting": NAMESPACE_SETTING,
+        **context.as_params(),
+    }
+    await session.execute(_SET_CONTEXT_SQL, params)
