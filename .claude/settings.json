@@ -1,0 +1,67 @@
+{
+  "env": {
+    "ENABLE_TOOL_SEARCH": "true",
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
+  "includeCoAuthoredBy": false,
+  "permissions": {
+    "allow": [
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git branch*)",
+      "Bash(uv sync*)",
+      "Bash(uv run ruff *)",
+      "Bash(uv run mypy *)",
+      "Bash(uv run pytest*)",
+      "Bash(uv run python -m evals.run*)",
+      "Bash(uv run alembic current*)",
+      "Bash(uv run alembic history*)",
+      "Bash(uv tree*)",
+      "Bash(ls *)",
+      "Bash(find *)",
+      "Bash(grep *)",
+      "Bash(cat *)",
+      "Bash(which *)",
+      "Bash(pwd)",
+      "Bash(jq *)",
+      "Read"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./secrets/**)",
+      "Bash(pip install*)",
+      "Bash(pip3 install*)",
+      "Bash(poetry *)",
+      "Bash(uv add anthropic*)",
+      "Bash(uv add google-genai*)",
+      "Bash(uv add cohere*)",
+      "Bash(uv add voyageai*)",
+      "Bash(uv add mistralai*)",
+      "Bash(uv add langchain*)",
+      "Bash(uv add llama-index*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.py) if command -v uv >/dev/null 2>&1 && [ -f \"$CLAUDE_PROJECT_DIR/pyproject.toml\" ]; then cd \"$CLAUDE_PROJECT_DIR\" && uv run --quiet ruff format \"$f\" >/dev/null 2>&1 && uv run --quiet ruff check --fix \"$f\" >/dev/null 2>&1; fi;; esac; exit 0"
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "github@claude-plugins-official": true,
+    "commit-commands@claude-plugins-official": true
+  },
+  "plansDirectory": "docs/plans"
+}

@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+
+# Tooling caches
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+secrets/
+
+# Local models & data (never commit weights or real client documents)
+models/
+*.gguf
+*.safetensors
+*.bin
+data/
+evals/data/private/
+evals/results/
+
+# Claude Code local files
+.claude/settings.local.json
+.mcp.json
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Local knowledge-graph output (graphify)
+graphify-out/

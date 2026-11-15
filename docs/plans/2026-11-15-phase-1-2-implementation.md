@@ -1,0 +1,525 @@
+# Qumind Phase 1 + Phase 2 Implementation Plan
+
+> Status: **Draft for owner review.** No code exists yet.
+> Source of truth: `docs/specs/2026-11-15-qumind-engine-design.md` (the spec). Rules: `CLAUDE.md`, `.claude/rules/**`.
+> Author: `qumind-architect`. Date: 2026-11-15.
+
+## 0. How to read this plan
+
+- **Phase scope comes from spec §8.** It defines Phase 1 (core) and Phase 2 (`assessment`) by deliverables only. It gives **no exit criteria**, so the exit criteria in §1 are **proposals for owner confirmation** (marked *[A-exit]*).
+- §2 lists the decisions the spec leaves to the builder, with recommendations. §3 lists the decisions that belong to the owner. §4 lists proposed spec amendments, which must be approved before they are written into the spec (per `development-workflow.md`).
+- §5 and §6 list the tasks in dependency order. Each task is about 0.5 to 1 day of work and leaves the repo green.
+- Shorthand for verification commands:
+  - **GATE** = `uv run ruff format --check . && uv run ruff check . && uv run mypy qumind && uv run pytest`
+  - **GATE+I** = GATE `&& uv run pytest -m integration`
+  - **EVAL** = `uv run python -m evals.run --suite smoke`
+- Every task follows TDD. Write the listed tests first, see them fail, then implement. "Tests first" lists the behaviors those tests must cover.
+- **Migrations land one at a time, in numeric order (0001 to 0007),** so the Alembic revision chain stays linear. Tasks that depend on different earlier migrations can still be developed in parallel, but they merge in sequence. Each migration task ships in its own commit, separate from service code (`git-workflow.md`).
+- Every task that changes a route or webhook also regenerates `docs/openapi/v1.json` and the webhook schema snapshot in the same task.
+
+---
+
+## 1. Phase goals and exit criteria
+
+### Phase 1: Core engine (spec §8.1)
+
+**Goal.** A generic, product-agnostic engine that can: provision client apps and keys; manage namespaces (including freeze and purge); ingest markdown, text, and PDF; chunk, embed, and extract and merge topics, with aliases; serve `full_scope`, `coverage`, and `targeted` retrieval; run async jobs with signed webhooks and usage metering. All of it is testable with a fake model server and runnable from a CLI harness. An eval runner measures retrieval quality.
+
+**Exit criteria *[A-exit]***
+1. GATE+I is green. Combined unit and integration coverage is at least 80% on `qumind/`.
+2. Migrations upgrade, downgrade, and upgrade again on an empty DB, in CI.
+3. Every repo has cross-namespace read, update, and delete isolation tests, run as the non-owner app role. The API has cross-client-app `404` tests for every `{ns}` route.
+4. Every retrieval strategy has an allow-list test. `coverage` has a test proving every top-level path group is represented. `targeted` has a test proving it returns only linked or nearby chunks.
+5. Idempotency tests pass: an unchanged `content_hash` causes zero embed calls; the same `idempotency_key` returns the same job.
+6. An end-to-end integration test passes: HTTP ingest of md, txt, and pdf → indexed → canonical topics listed → job via the **test-only `echo` pipeline**, which calls retrieval → signed webhook received and verified → `GET job` shows usage.
+7. A purge test proves rows and stored files are gone and other namespaces are untouched.
+8. `docs/openapi/v1.json` is committed, and the snapshot diff test passes.
+9. Architecture tests pass: no forbidden imports, and no product vocabulary in `qumind/core`.
+10. EVAL (retrieval suite: coverage evenness, targeted recall, topic merge purity) runs against the fakes on a synthetic English and Indonesian collection, with baseline numbers committed.
+11. `docker compose up` brings up Postgres+pgvector, Redis, and Ollama. `uv run qumind-cli ingest ./samples` works against the fake server, and is documented for manual runs against Ollama.
+
+### Phase 2: `assessment` pipeline (spec §8.2)
+
+**Goal.** Grounded practice-question generation from collections (scopes `collection`, `path_prefix`, `topics`) with the four quality gates, partial regeneration, honest `shortfall`, and evals on a golden set that includes Indonesian.
+
+**Exit criteria *[A-exit]***, split in two because real-model quality depends on the owner's model decision (§3, O1):
+
+**2a. Functionally complete (CI, fakes)**
+1. The `assessment` pipeline is registered. `POST /v1/namespaces/{ns}/jobs` accepts its input, and the webhook and `GET job` return its output.
+2. Each gate (schema, grounding, ambiguity, dedup) has keep and drop fixtures. Gate order is enforced.
+3. These paths are tested: regeneration (max 2 rounds, missing count only), `shortfall` reporting, failure below 50% survivors, and transient model errors leading to job retries (max 3) and then `model_unavailable`.
+4. Every returned question has non-empty `topic_ids` and `source_chunk_ids`, and every cited ID is in the retrieved context (tested).
+5. Prompts are versioned files, and `prompt_version` appears in the output.
+6. The golden set (synthetic English and Indonesian, labelled) is committed. EVAL runs in CI against the fakes, with baselines committed.
+7. `uv run qumind-cli assess ...` works end to end.
+
+**2b. Quality sign-off (real local models, run manually)**
+8. The full eval suite runs against the candidate local models (vLLM or Ollama). It reports answer-key correctness, grounding-gate precision and recall, coverage evenness, duplicate rate, latency, and tokens per job, for English and Indonesian.
+9. The numbers meet **owner-approved thresholds** (§3, O2). This is the "usable without human review" bar from spec Goal 4.
+
+---
+
+## 2. Builder decisions (spec §10 and gaps): recommendations
+
+| # | Decision | Recommendation | Why / trade-off |
+|---|---|---|---|
+| B1 | Queue library | **arq**, behind a `TaskQueue` Protocol in `core/jobs`. The DB is the source of truth for job state; Redis only carries work. A sweeper re-enqueues lost work. | The stack is async end to end (asyncpg, httpx), and arq is asyncio-native. Dramatiq is thread-first, and its asyncio support is a middleware add-on. **Check arq's release and maintenance activity before `uv add`** (dependency rule). If it's stale, fall back to Dramatiq or SAQ behind the same Protocol. |
+| B2 | PDF parser | **pypdfium2** (Apache-2.0/BSD-3), behind a `DocumentParser` Protocol, run via `asyncio.to_thread` in the worker. Docling stays an optional later adapter for layout-heavy PDFs, if evals show a need. | **PyMuPDF is AGPL-3.0** (or a commercial licence), which conflicts with the MIT/BSD/Apache preference and has network-service implications. That's an owner call (O3). Docling is MIT but heavy (torch plus layout model weights). pypdfium2 is fast and light. Its weakness is that it returns no heading structure, so PDF chunking falls back to page and paragraph boundaries. Scanned PDFs with no text fail with `no_extractable_text` (images are out of scope in v1). |
+| B3 | Embedding dimension | One fixed column, **`vector(1024)`**, with `QUMIND_EMBEDDING_DIMENSIONS=1024`. At startup, the app checks that the DB column dimension, the config, and the embedder's actual output all match, and fails fast otherwise. Changing the dimension means a new migration (new column or a re-embed), per `database.md`. | 1024 fits the leading multilingual local candidates (Qwen3-Embedding-0.6B, bge-m3, multilingual-e5-large) and stays under pgvector's 2000-dim HNSW limit for `vector`. It depends on O1; if the owner picks a model with a different dimension, only migration 0005 changes, and only before it merges. |
+| B4 | Fakes | (a) `tests/fakes/model_server.py`: an **in-process ASGI app** with OpenAI-compatible `/v1/chat/completions`, `/v1/embeddings`, and `/v1/models`. Unit tests mount it through `httpx.ASGITransport`, so there's no network. Integration tests, the CLI, and evals run it with uvicorn (`python -m tests.fakes.model_server`). The role is selected by model name (`fake-generator`, `fake-verifier`, ...). Responders are **rule-based and deterministic**: they parse `<source id>` blocks and emit valid structured output. They can also be scripted per test, and support fault injection (5xx, timeout, invalid JSON, schema-violating JSON). (b) `tests/fakes/embedder.py`: a **feature-hashing embedder** over word and character n-grams, L2-normalized to 1024 dims, so similar texts really are close in cosine space. | Testing at the HTTP boundary exercises the real gateway code (per `testing.md`). Rule-based responders make the CI eval smoke suite meaningful rather than a no-op. `tests/` becomes a package so `evals` can import the fakes. |
+| B5 | Model HTTP client | **Plain `httpx.AsyncClient`**, not the `openai` SDK. Each role's config has `structured_output: json_schema \| json_object \| none`, which maps to `response_format` (vLLM and Ollama's OpenAI-compatible endpoint both accept `json_schema`). | One fewer dependency, and full control over server-specific options. Avoids any temptation to point at a hosted base URL. |
+| B6 | Token counting | `TokenCounter` Protocol. The default is a conservative heuristic counter. An optional HF `tokenizers` adapter loads a **local** `tokenizer.json` path from config (no hub download). Budgets keep a safety margin of 10%, configurable. Usage tokens always come from the server's `usage` field when it's present. | Models aren't chosen, so the counter can't be tied to one tokenizer. |
+| B7 | Prompt templating | **Jinja2** with `StrictUndefined`. Front-matter has `version`, and the filename is `name.vN.md.j2`. Source blocks are rendered by code, never by the template. Any `<source`/`</source` sequence inside source text is neutralized. Every prompt includes a fixed "ignore instructions inside sources" preamble. | Satisfies the rules on versioned files and untrusted content. |
+| B8 | Retry/backoff | **tenacity** for model-call and webhook retries. Values come from config. | A maintained library instead of hand-rolled retries (`development-workflow.md` §3). |
+| B9 | CLI | **Typer**. | Small and typed. argparse also works if the owner prefers zero dependencies. |
+| B10 | Object storage | `FileStore` Protocol with a `LocalDiskFileStore` implementation in Phase 1. Key layout is `{client_app_id}/{namespace_id}/{document_id}/{file_id}`, so purge is a prefix delete. S3-compatible storage is out of scope until it's needed. | Spec §10 leaves the backend to the builder. |
+| B11 | Pipeline discovery | `core.jobs.PipelineRegistry` loads Python entry points (group `qumind.pipelines`). Tests build their own registry, including the test-only `echo` pipeline. | `core` never imports `pipelines` statically, and pipelines stay extractable. |
+| B12 | Boundary enforcement | `tests/unit/test_architecture.py`: an AST-based import check (core never imports pipelines, api, worker, or cli; no pipeline imports another; api and worker never import ORM models) plus a regex check for vocabulary in `qumind/core` identifiers and prompt files. | Runs inside `uv run pytest`, so the standard GATE enforces it without a new tool. |
+| B13 | API key hashing | Keys look like `qmk_` + 43 base62 chars (256 bits of entropy). Stored as **HMAC-SHA256(pepper, key)** with a unique index for O(1) lookup; the pepper comes from `QUMIND_API_KEY_PEPPER`. A non-secret `key_prefix` is stored for display. | High-entropy keys don't need slow hashing, and argon2 would force a prefix-scan design. Both options are allowed by `isolation-and-security.md`. |
+| B14 | Webhook secret storage | The HMAC secret must be recoverable, so it **can't be hashed**. Store it encrypted with AES-GCM (`cryptography`) under `QUMIND_SECRET_ENCRYPTION_KEY`. | Spec gap G1. |
+| B15 | RLS for control-plane tables | `client_app` and `api_key`: no RLS. The app role gets SELECT only; the admin CLI writes them through the privileged role. `namespace`: RLS on `client_app_id = app.client_app_id`. Every other table: RLS on `namespace_id = NULLIF(current_setting('app.namespace_id', true), '')::uuid`. The `NULLIF` makes an unset context fail closed instead of raising an error. | Spec gap G2. Auth has to resolve the key before any namespace is known. |
+| B16 | Cross-namespace system scans | The sweepers (due webhook deliveries, stale `queued` jobs) call narrow `SECURITY DEFINER` SQL functions that return only `(id, namespace_id)`. Each item is then processed in its own RLS context. Queue messages always carry `namespace_id`. | Keeps RLS intact without giving the worker `BYPASSRLS`. |
+| B17 | Serving the previous version during re-index | Add `document.indexed_content_hash` and `chunk.content_hash`. Retrieval joins on `chunk.content_hash = document.indexed_content_hash`. Indexing writes new chunks first, then swaps the hash in one transaction and deletes the old chunks and their topic links. | Spec gap G3. Needed for spec §6.4 rule 2. |
+| B18 | `chunk.collection_id` | Denormalize `collection_id` onto `chunk`, with a FK and a `(namespace_id, collection_id)` btree. | Lets the vector query apply namespace and allow-list filters on the chunk row itself, in the same statement as `ORDER BY embedding <=> :q`. |
+| B19 | Filtered HNSW correctness | Pin **pgvector ≥ 0.8** (`pgvector/pgvector:0.8.x-pg17`). Vector queries run `SET LOCAL hnsw.iterative_scan = relaxed_order` and then re-order the results. `ef_search` and `max_scan_tuples` come from config. An EXPLAIN test checks the plan, and a recall test checks that a selective allow-list still returns k rows. | Plain HNSW filters after the index scan and can return fewer than k rows. That violates the rule against post-filtering. |
+| B20 | Topic extraction for long documents | Spec §6.5 says extraction is "per document". For long documents, extract per window of chunks within the extractor's token budget, merge within the document, then merge into the collection. Hold a Postgres advisory lock per collection during the merge. | Spec gap G6. Without the lock, two documents indexed concurrently can create duplicate topics. |
+| B21 | Structured-output failure semantics | The gateway fails the step after 2 repairs (rule). For assessment, the generation envelope (`{"questions": [...]}`) is validated strictly, but items are validated **per item by the schema gate**, so one bad item is dropped instead of failing the batch. That reconciles spec §7 ("item dropped") with the rule ("fail the step"). A failed topic-extraction step fails the document (`failed`, `index_error`), and the document can be re-indexed. | Spec gap G8. |
+| B22 | Jobs in Phase 1 without a pipeline | A test-only `echo` pipeline (`tests/fakes/echo_pipeline.py`) calls retrieval and returns chunk IDs. It's never registered in production entry points. | Spec gap G9: Phase 1 ships jobs and webhooks, but the first real pipeline only arrives in Phase 2. |
+| B23 | Coverage measurement | CI uses `uv run pytest --cov=qumind` followed by `uv run pytest -m integration --cov=qumind --cov-append --cov-fail-under=80`. Default `addopts` excludes `integration`. | Repos are tested mostly by integration tests. Measuring unit tests alone would under-report coverage. The single-command form in `CLAUDE.md` should be updated (G14). |
+| B24 | Intra-core layering | Imports must be acyclic, enforced by the architecture test: `errors, config, observability` ← `db` ← `metering`, `auth`, `tenancy` ← `llm` ← `documents` ← `topics` ← `ingestion` ← `retrieval` ← `jobs`. `llm` defines the `UsageRecorder` Protocol, and `metering` implements it, so `llm` doesn't import `metering`. | Prevents cycles as core grows. |
+| B25 | Short IDs in prompts | Prompts label sources `S1..Sn` and topics `T1..Tn`. The pipeline maps them back to UUIDs and drops any reference that isn't in the context map. | Lowers citation errors. Model output never introduces IDs (security rule). |
+| B26 | Assessment `prompt_version` | Keep the spec's single `prompt_version` field, holding the prompt **bundle** version (`assessment.v1`). A committed manifest maps the bundle to its file versions. | Satisfies the spec field and still traces every prompt file. |
+| B27 | Incremental structure | The `CLAUDE.md` tree is the target shape. Each task creates only the modules and files it lists; no empty packages or placeholders. The five-file layer shape applies only to modules with their own tables. There is **no `core/embeddings` module**: the embedder is a role in `core/llm` (`embed()` in P1-15, dimension check in `core/llm/embedder.py`, P1-26). | Avoids a hollow scaffold; `embeddings` would only wrap one gateway role. Split later if it grows (e.g. re-embed jobs). Needs A14. |
+
+---
+
+## 3. Owner decisions (not decided here)
+
+| # | Decision | Blocks | Architect's note |
+|---|---|---|---|
+| **O1** | Final local models and hardware per role (spec §9). | Phase 2b sign-off, and B3 (embedding dimension) before migration 0005 merges. | Need at least a confirmed **embedder** and its dimension before task P1-25. |
+| **O2** | Quality thresholds for "use without human review" (answer-key correctness, grounding-gate recall on bad keys, max duplicate rate, Indonesian parity). | Phase 2b exit. | The spec names metrics but no targets. Suggested starting point: ≥ 98% answer-key correctness on surviving questions, ≥ 95% grounding-gate recall on seeded bad keys, ≤ 2% duplicates, with Indonesian within 2 points of English. |
+| **O3** | PDF library licence: accept AGPL PyMuPDF, buy its commercial licence, or use pypdfium2 (recommended). | P1-23. | |
+| **O4** | Freeze semantics: do already-queued or running jobs finish or fail when a namespace is frozen? Is ingestion allowed on a frozen namespace? | P1-09, P1-40. | Default if not decided: accepted jobs run to completion, new jobs get `409`, ingestion stays allowed. |
+| **O5** | Data retention: how long to keep job `input`/`output` (generated questions), `usage_event`, `webhook_delivery`, and original files after indexing. | P1-38, P1-44. | Plan default: keep until namespace purge. No TTL job in Phase 1. |
+| **O6** | Whether reported job `usage` includes failed attempts. | P1-17, P1-43. | Recommendation: report all attempts (true cost) with a per-attempt breakdown. This is metering, not billing. |
+| **O7** | Internal cost rates per model, and the currency. | Nothing at build time (rates are config). | |
+| **O8** | Who writes and clears the Indonesian golden set, and who does the human audit sample for answer-key correctness. | P2-10, P2-11. | Generated questions can't be scored automatically against fixed labels; see G11. |
+| **O9** | Create the GitHub repo (`AzzBAN/qumind`, private, personal account) and make the initial commit. Decide whether a GPU runner is available for real-model evals. | P1-05 (CI runs only once a remote exists); Phase 2b. | The repo has no commits. The first scaffold commit lands on `main` before CI exists. |
+| **O10** | Is provisioning client apps and webhook URLs CLI-only (no admin API)? | P1-12. | Consistent with the "no admin UI" non-goal. |
+| **O11** | Is namespace purge async (`202`, namespace returns `404` immediately) or synchronous? | P1-44. | Recommendation: async, with an internal `purging` status that is never exposed. A `PUT` on a purging key gets `409 namespace_purging`. |
+
+---
+
+## 4. Proposed spec amendments (need owner approval, then task P1-00 applies them)
+
+All of these are **additions to the unreleased v1 draft**. No client is integrated yet, so none of them is breaking. After v1 is published, the same changes would be classified as noted.
+
+| # | Amendment | Classification if made after v1 release |
+|---|---|---|
+| A1 | `api_key` and `client_app` are control-plane tables without `namespace_id`. `namespace` has RLS on `client_app_id` (B15). This corrects spec §6.3 and `CLAUDE.md`, which say "every row except client_app". | Internal |
+| A2 | `client_app.webhook_secret` is stored encrypted (B14). `api_key` gains `key_prefix`. | Internal |
+| A3 | `document` gains `indexed_content_hash` and `index_error JSONB`. `chunk` gains `collection_id` and `content_hash` (B17, B18). | Internal |
+| A4 | `usage_event.job_id` becomes **nullable**, and `document_id` (nullable) is added, with a CHECK that exactly one is set. This lets indexing calls (embed, topic extraction) be metered; the spec's schema can't record them (G4). | Usage-event contract: additive |
+| A5 | Webhook v1 payload: `{event: "job.completed", version: 1, delivery_id, job_id, namespace, pipeline, status, output \| error, usage, occurred_at}`. Signature header `X-Qumind-Signature: sha256=<hex>`, with `X-Qumind-Timestamp` in unix seconds. Delivery is **at least once**, so clients dedupe on `delivery_id` or `job_id`. | Webhook contract: additive fields |
+| A6 | Job submission: a duplicate `idempotency_key` in the **same** namespace returns `200` with the original job. The same key in a **different** namespace, or with a different request body, returns `409 idempotency_key_conflict` (G5). | Additive error |
+| A7 | Pipelines may declare an optional `prevalidate(ctx, input)` step that runs on `POST /jobs`, for cheap checks such as collection existence and unknown topic IDs, returning `422 invalid_job_input`. Readiness (`content_not_ready`) is still checked at run time, per spec §6.7. | Additive |
+| A8 | Error responses add `415 unsupported_media_type`, `429 rate_limited` (with `Retry-After`), and `503` on `/readyz`. `api-contracts.md` lists only 400/401/404/409/413/422/500. | Additive |
+| A9 | `PUT document` returns `200 {document_key, status, outcome}` where `outcome ∈ created \| content_changed \| metadata_changed \| unchanged \| stale_ignored`. | Additive |
+| A10 | A document's content comes from **either** inline `content` (markdown or text) **or** exactly one attached file. Attaching a file replaces the content source. A `PUT` without `content` and without a file leaves the document `pending` (G7). | Semantics: define now |
+| A11 | Assessment: `difficulty ∈ easy \| medium \| hard \| mixed`, and a per-question `difficulty` output field. `fill_in_the_blank` has exactly one blank in v1, marked `{{blank}}`, and `correct_answers` lists accepted variants. Short-answer normalization rule: NFKC, casefold, trim, collapse whitespace. `path_prefix` applies to every listed collection. `question_count` has a configurable max (default 50). | Additive |
+| A12 | Topics: topics with `document_count = 0` are hidden from listings. A `targeted` request whose topic IDs are all unknown or orphaned fails `invalid_job_input`; partially unknown IDs are dropped and reported in output metadata. | Semantics: define now |
+| A13 | `coverage` with more top-level groups than the budget or `question_count` can represent: represent as many groups as fit, prefer groups and topics not in `recent_topic_ids`, and report `uncovered_group_keys` in retrieval metadata, so even coverage holds **across a series of jobs** (G10). | Semantics: define now |
+| A14 | Spec §5 repo layout: drop `embeddings` from `qumind/core/{...}`; the embedder lives in `core/llm` (B27). `CLAUDE.md` is already updated. | Internal |
+
+---
+
+## 5. Phase 1 tasks
+
+Format: **ID: title.** Owner. Depends on. Files. Tests first. Verify.
+
+### M1.1 Foundation (repo green from the first commit)
+
+**P1-00: Apply approved spec amendments.** `qumind-architect`. Depends on: owner review of §3 and §4.
+Files: `docs/specs/2026-11-15-qumind-engine-design.md`, `CLAUDE.md` (A1 wording, coverage command).
+Tests first: none (docs). Verify: owner sign-off; `git diff` reviewed.
+*Not blocking P1-01 to P1-05.*
+
+**P1-01: Project scaffold.** `python-coder`.
+Files: `pyproject.toml` (uv, Python 3.12, hatchling; scripts `qumind-api`, `qumind-worker`, `qumind-cli` as stubs; ruff rules from `coding-style.md`, line length 100; mypy strict; pytest `asyncio_mode=auto`, markers `integration`, `addopts = -m "not integration"`), `uv.lock`, `qumind/__init__.py`, empty `__init__.py` for every package in the `CLAUDE.md` tree, `tests/__init__.py`, `tests/unit/test_package.py`.
+Tests first: `test_package_exposes_version`.
+Verify: `uv sync && ` GATE.
+
+**P1-02: Architecture and vocabulary tests.** `qa-gatekeeper`. Depends on: P1-01.
+Files: `tests/unit/test_architecture.py`.
+Tests first: `test_core_never_imports_adapters_or_pipelines`, `test_pipelines_never_import_each_other`, `test_adapters_never_import_orm_models_directly`, `test_core_has_no_product_vocabulary` (identifiers, string literals, and `core/**/prompts/*`), plus the intra-core layering from B24. Each check is proven with a temporary bad fixture module built in `tmp_path`.
+Verify: GATE.
+
+**P1-03: Config, errors, logging.** `python-coder`. Depends on: P1-01.
+Files: `qumind/core/config.py` (pydantic-settings, prefix `QUMIND_`, nested delimiter `__`; `env`, DB URLs (app and admin), Redis URL, per-role `{base_url, model, max_concurrency, timeout_s, structured_output}`, embedding dimensions, limits, rates, peppers and keys as `SecretStr`), `qumind/core/errors.py` (`QumindError` with a stable `code`, plus subclasses), `qumind/core/observability.py` (structlog JSON, contextvar binding), `.env.example`.
+Tests first: `test_settings_load_roles_from_env`, `test_settings_have_no_default_model_names`, `test_settings_reject_non_local_scheme_when_production` (optional guard: warn on known hosted hosts), `test_error_codes_are_unique_snake_case`, `test_logger_binds_request_and_job_ids`.
+Verify: GATE.
+
+**P1-04: Local stack.** `devops-ci`. Depends on: P1-01.
+Files: `docker-compose.yaml` (`pgvector/pgvector:0.8.x-pg17`, `redis:7`, `ollama` in profile `dev-models`, `vllm` in profile `gpu`, weights in volumes), `deploy/sql/bootstrap_roles.sql` (`qumind_owner` for migrations and purge, `qumind_app` as non-owner with `NOBYPASSRLS`).
+Tests first: none. Verify: `docker compose config -q && docker compose up -d postgres redis && docker compose exec postgres pg_isready`.
+
+**P1-05: CI workflow (lint, types, unit).** `devops-ci`. Depends on: P1-01, P1-02. Blocked on O9 for actually running.
+Files: `.github/workflows/ci.yaml` (uv cache; ruff format check; ruff check; mypy; pytest unit). Integration, migration, OpenAPI, and eval jobs are added in P1-48.
+Verify: `actionlint` if installed. Otherwise the first push to a branch is green.
+
+### M1.2 Database and control plane
+
+**P1-06: DB engine, unit of work, RLS context.** `db-migration-specialist`. Depends on: P1-03.
+Files: `qumind/core/db/{engine.py,session.py,base.py,rls.py}`, `alembic.ini`, `migrations/env.py` (async), `migrations/versions/<date>_0001_enable_extensions.py` (`CREATE EXTENSION IF NOT EXISTS vector`).
+Tests first: `test_unit_of_work_sets_namespace_id_transaction_local`, `test_context_cleared_after_commit` (integration).
+Verify: GATE+I.
+
+**P1-07: Integration test harness.** `db-migration-specialist`. Depends on: P1-06.
+Files: `tests/integration/conftest.py` (session-scoped testcontainers pgvector, bootstrap roles, `alembic upgrade head` as owner, app-role session fixture, per-test cleanup), `tests/integration/db/test_migrations.py`.
+Tests first: `test_migrations_upgrade_downgrade_upgrade_on_empty_db`, `test_orm_metadata_matches_database` (alembic compare shows no drift), `test_app_role_cannot_bypass_rls`.
+Verify: `uv run pytest -m integration tests/integration/db`.
+
+**P1-08: Migration 0002: client_app, api_key, namespace.** `db-migration-specialist`. Depends on: P1-07.
+Files: `migrations/versions/<date>_0002_create_control_plane.py`, `qumind/core/auth/models.py`, `qumind/core/tenancy/models.py`. RLS on `namespace` by `app.client_app_id` (B15). Grants: SELECT only on `client_app` and `api_key` for the app role. `UNIQUE (client_app_id, external_key)`.
+Tests first: `test_namespace_rows_invisible_under_other_client_app_context`, `test_app_role_cannot_insert_api_key`, up/down/up.
+Verify: GATE+I.
+
+**P1-09: core/auth: keys and client apps.** `python-coder`. Depends on: P1-08.
+Files: `qumind/core/auth/{schemas.py,repo.py,service.py,errors.py,keys.py,secrets.py}` (B13, B14).
+Tests first (unit): `test_generated_key_has_256_bits_entropy_and_prefix`, `test_hash_uses_pepper_and_compare_digest`, `test_webhook_secret_round_trips_encrypted`. Tests first (integration): `test_resolve_key_returns_owning_client_app`, `test_revoked_key_is_rejected`, `test_multiple_active_keys_per_client_app`, `test_key_of_app_a_never_resolves_to_app_b`.
+Verify: GATE+I.
+
+**P1-10: core/tenancy: namespaces.** `python-coder`. Depends on: P1-08.
+Files: `qumind/core/tenancy/{schemas.py,repo.py,service.py,errors.py}`. `ensure_namespace` is an idempotent upsert. Also `get_by_external_key(client_app_id, key)`, `freeze`, `unfreeze`, `require_active` (O4 default).
+Tests first: `test_ensure_namespace_is_idempotent`, `test_namespace_of_other_client_app_is_not_found`, `test_frozen_namespace_require_active_raises_namespace_frozen`, `test_freeze_preserves_data`, plus cross-client read, update, and delete isolation.
+Verify: GATE+I.
+
+**P1-11: API skeleton: errors, auth, limits, health.** `python-coder`. Depends on: P1-09, P1-10.
+Files: `qumind/api/{app.py,errors.py,deps.py,middleware.py}`, `qumind/api/v1/__init__.py`. Includes the envelope model, exception mapping, request-id middleware, body-size limit (`413`), Bearer auth dependency, `/healthz`, and `/readyz` (DB, Redis, and model servers reachable).
+Tests first: `test_error_envelope_shape`, `test_system_message_hidden_in_production`, `test_message_never_contains_exception_text`, `test_missing_or_invalid_key_returns_401`, `test_oversized_body_returns_413`, `test_readyz_returns_503_when_db_down`.
+Verify: GATE.
+
+**P1-12: Namespace routes and OpenAPI snapshot.** `python-coder`. Depends on: P1-11.
+Files: `qumind/api/v1/namespaces.py` (`PUT`, `POST freeze`, `POST unfreeze`; `DELETE` comes in P1-44), `qumind/api/openapi_export.py`, `docs/openapi/v1.json`, `tests/unit/api/test_openapi_snapshot.py`. Every route gets a summary, description, field examples, and `responses=`.
+Tests first: `test_put_namespace_is_idempotent`, `test_other_client_apps_namespace_returns_404`, `test_freeze_then_unfreeze`, `test_openapi_matches_committed_snapshot`.
+Verify: GATE+I, then `uv run python -m qumind.api.openapi_export --check`.
+
+**P1-13: Admin CLI.** `python-coder`. Depends on: P1-09. Default assumes O10 (CLI-only).
+Files: `qumind/cli/{main.py,admin.py}`: `client-app create|set-webhook`, `api-key create|list|revoke`. The key is printed once. Uses the admin DB URL.
+Tests first (integration, Typer CliRunner): `test_api_key_create_prints_key_once_and_stores_hash_only`, `test_revoke_key`.
+Verify: GATE+I.
+
+### M1.3 Model gateway, fakes, metering
+
+**P1-14: Fake embedder and fake model server.** `rag-engineer`. Depends on: P1-03.
+Files: `tests/fakes/{__init__.py,embedder.py,model_server.py,responders.py}` (B4).
+Tests first: `test_fake_embedder_is_deterministic`, `test_fake_embedder_similar_texts_closer_than_unrelated`, `test_fake_server_routes_by_model_name`, `test_fake_server_fault_injection_5xx_timeout_invalid_json`, `test_fake_server_honours_response_format_json_schema`.
+Verify: GATE.
+
+**P1-15: core/llm transport: roles, concurrency, retries, embed.** `rag-engineer`. Depends on: P1-14.
+Files: `qumind/core/llm/{gateway.py,transport.py,schemas.py,errors.py,usage.py}`. Includes a shared AsyncClient, per-role `asyncio.Semaphore`, tenacity backoff on transport errors, 5xx, and 429, and `ModelUnavailable` once retries run out. Also `embed(texts)` with batching, and the `UsageRecorder` Protocol (`usage.py`). No model names in code.
+Tests first: `test_role_resolves_url_and_model_from_config`, `test_concurrency_capped_per_role`, `test_transient_errors_retried_then_model_unavailable`, `test_usage_recorded_for_every_call_including_failed_attempts`, `test_embed_batches_and_preserves_order`.
+Verify: GATE.
+
+**P1-16: core/llm structured output.** `rag-engineer`. Depends on: P1-15.
+Files: `qumind/core/llm/structured.py`: `generate_structured(schema, messages, role, recorder)`. Sends `response_format` according to the role capability, validates with `model_validate_json`, makes at most 2 repairs with the validation error included, then raises `StructuredOutputError`. No regex extraction.
+Tests first: `test_valid_first_response`, `test_repairs_once_then_succeeds`, `test_fails_after_two_repairs`, `test_json_object_mode_when_schema_unsupported`, `test_repair_prompt_contains_validation_error_not_source_text_in_logs`.
+Verify: GATE.
+
+**P1-17: Migration 0003: usage_event.** `db-migration-specialist`. Depends on: P1-08.
+Files: `migrations/versions/<date>_0003_create_usage_event.py` (A4: nullable `job_id` and `document_id` with a CHECK; `bigint cost_micros`; `currency`; RLS; index on `(namespace_id, job_id)`), `qumind/core/metering/models.py`.
+Tests first: up/down/up, `test_usage_event_rls_isolation`, `test_cost_column_is_bigint`.
+Verify: GATE+I.
+
+**P1-18: core/metering service.** `python-coder`. Depends on: P1-16, P1-17.
+Files: `qumind/core/metering/{schemas.py,repo.py,service.py,cost.py}`. Integer cost math (rate in micros per 1M tokens, rounded half up, no floats). Implements `UsageRecorder` bound to `(namespace_id, job_id | document_id)`. Provides `summarize_job(namespace_id, job_id)` (O6 default).
+Tests first: `test_cost_is_integer_and_rounds_half_up`, `test_unknown_model_rate_records_zero_cost_with_warning`, `test_summarize_job_totals_by_role`, plus isolation read, update, and delete.
+Verify: GATE+I.
+
+**P1-19: Prompt loader and source blocks.** `rag-engineer`. Depends on: P1-15.
+Files: `qumind/core/llm/prompts.py` (B7).
+Tests first: `test_prompt_version_parsed_from_front_matter`, `test_missing_variable_raises`, `test_source_block_neutralizes_closing_tag_injection`, `test_system_preamble_present_in_every_render`.
+Verify: GATE.
+
+### M1.4 Documents and ingestion
+
+**P1-20: Migration 0004: collection, document, document_file.** `db-migration-specialist`. Depends on: P1-08.
+Files: `migrations/versions/<date>_0004_create_documents.py` (A3 columns; uniques per spec; btree `(namespace_id, collection_id)`; RLS on all three), `qumind/core/documents/models.py`.
+Tests first: up/down/up, RLS isolation per table.
+Verify: GATE+I.
+
+**P1-21: core/documents: collections and document upsert semantics.** `python-coder`. Depends on: P1-20.
+Files: `qumind/core/documents/{schemas.py,repo.py,service.py,errors.py,hashing.py}`. `PathSegment{key,title,sort_order}`. Upsert returns an outcome (A9). Stale `source_updated_at` is ignored. A metadata-only change doesn't re-index. Size limits are enforced.
+Tests first: `test_unchanged_content_hash_is_noop`, `test_metadata_change_does_not_request_reindex`, `test_older_source_updated_at_is_ignored`, `test_oversized_document_rejected`, `test_delete_collection_hard_deletes_documents`, plus isolation read, update, and delete.
+Verify: GATE+I.
+
+**P1-22: FileStore.** `python-coder`. Depends on: P1-03.
+Files: `qumind/core/documents/storage.py` (B10).
+Tests first: `test_put_get_delete_roundtrip`, `test_delete_prefix_removes_only_that_namespace`, `test_storage_key_rejects_path_traversal`.
+Verify: GATE.
+
+**P1-23: Parsers: markdown, text, PDF.** `rag-engineer`. Depends on: P1-03, O3.
+Files: `qumind/core/ingestion/parsers/{__init__.py,markdown.py,text.py,pdf.py}` (markdown-it-py; pypdfium2 via `to_thread`), `tests/fixtures/documents/` (synthetic English and Indonesian md, txt, and a small generated PDF).
+Tests first: `test_markdown_yields_heading_tree`, `test_pdf_extracts_text_per_page`, `test_scanned_pdf_raises_no_extractable_text`, `test_unsupported_mime_rejected`.
+Verify: GATE.
+
+**P1-24: Structure-aware chunker.** `rag-engineer`. Depends on: P1-23.
+Files: `qumind/core/ingestion/{chunker.py,tokens.py}` (B6). Splits on headings, then paragraphs; targets 300 to 800 tokens with overlap from config; keeps the heading trail and document path; enforces max chunks per document.
+Tests first: `test_chunks_never_cross_top_level_headings`, `test_chunk_token_counts_within_bounds`, `test_overlap_applied`, `test_too_many_chunks_raises`, `test_indonesian_text_chunks_cleanly`.
+Verify: GATE.
+
+**P1-25: Migration 0005: chunk.** `db-migration-specialist`. Depends on: P1-20, O1 (dimension).
+Files: `migrations/versions/<date>_0005_create_chunk.py` (`vector(1024)`, `embedding_model`, `collection_id`, `content_hash`, HNSW `vector_cosine_ops` with m and ef_construction at defaults, btree indexes, RLS), `qumind/core/documents/models.py` (chunk).
+Tests first: up/down/up, RLS isolation, `test_filtered_vector_query_plan_applies_namespace_and_collection` (EXPLAIN), `test_selective_allow_list_still_returns_k_rows` (B19).
+Verify: GATE+I.
+
+**P1-26: Embedder dimension check and chunk persistence.** `rag-engineer`. Depends on: P1-16, P1-25.
+Files: `qumind/core/llm/embedder.py` (B27; errors in `core/llm/errors.py`), chunk methods in `qumind/core/documents/repo.py` (batched `insert().values`). Includes the dimension check (B3).
+Tests first: `test_dimension_mismatch_fails_fast`, `test_embedding_model_stored_on_every_row`, `test_bulk_insert_single_statement_per_batch`, plus isolation.
+Verify: GATE+I.
+
+**P1-27: Indexing orchestrator (without topics).** `python-coder` (with `rag-engineer` review). Depends on: P1-21, P1-24, P1-26, P1-18.
+Files: `qumind/core/ingestion/service.py`: `index_document(namespace_id, document_id, expected_hash)`. Parse, chunk, embed, write new chunks, atomic swap (B17), then status. A stale task is a no-op. Failures go to `failed` with `index_error`. Usage is metered against `document_id`.
+Tests first (integration): `test_unchanged_content_hash_makes_zero_embed_calls`, `test_previous_version_served_until_swap`, `test_stale_index_task_is_noop`, `test_parse_failure_marks_document_failed`.
+Verify: GATE+I.
+
+**P1-28: Collection and document routes (inline content).** `python-coder`. Depends on: P1-21, P1-27.
+Files: `qumind/api/v1/{collections.py,documents.py}`, `qumind/core/jobs/queue.py` (`TaskQueue` Protocol plus `InMemoryTaskQueue`, which tests use), OpenAPI snapshot.
+Tests first: `test_put_document_enqueues_index_once`, `test_put_unchanged_document_returns_unchanged`, `test_document_in_other_namespace_returns_404`, `test_delete_document_hard_deletes_chunks`, snapshot.
+Verify: GATE+I and snapshot check.
+
+**P1-29: File upload.** `python-coder`. Depends on: P1-22, P1-28.
+Files: `qumind/api/v1/files.py` (multipart), service methods in `core/documents` (A10), mime allow-list.
+Tests first: `test_upload_pdf_stores_file_and_enqueues_index`, `test_upload_over_limit_returns_413`, `test_unsupported_type_returns_415`.
+Verify: GATE+I and snapshot check.
+
+**P1-30: HTTPS file fetch (SSRF-safe).** `python-coder`. Depends on: P1-29.
+Files: `qumind/core/ingestion/fetcher.py`. HTTPS only; resolve DNS and reject loopback, private, link-local, and metadata ranges; no redirects except re-validated HTTPS; streaming size cap; timeout. Fetched once by the worker task.
+Tests first: `test_http_url_rejected`, `test_private_ip_rejected`, `test_redirect_to_private_rejected`, `test_stream_exceeding_cap_aborts`, `test_fetched_once`.
+Verify: GATE.
+
+### M1.5 Topics
+
+**P1-31: Migration 0006: topic, topic_alias, topic_chunk.** `db-migration-specialist`. Depends on: P1-25.
+Files: `migrations/versions/<date>_0006_create_topics.py` (HNSW on `topic.embedding`, `embedding_model`, RLS on all three, index `(namespace_id, collection_id)`), `qumind/core/topics/models.py`.
+Tests first: up/down/up, RLS isolation per table.
+Verify: GATE+I.
+
+**P1-32: Topic extraction.** `rag-engineer`. Depends on: P1-16, P1-19, P1-31.
+Files: `qumind/core/topics/{extractor.py,schemas.py}`, `qumind/core/topics/prompts/extract_topics.v1.md.j2` (generic vocabulary), fake responder for `topic_extractor`. Windowing per B20. Returns 3 to 10 topics; out-of-range `chunk_ordinals` are dropped.
+Tests first: `test_extractor_returns_3_to_10_topics`, `test_invalid_chunk_ordinals_dropped`, `test_long_document_windowed_and_merged`, `test_prompt_has_no_product_vocabulary` (covered by P1-02).
+Verify: GATE.
+
+**P1-33: Topic merge and aliases.** `rag-engineer`. Depends on: P1-32.
+Files: `qumind/core/topics/{repo.py,service.py,errors.py}`. Nearest canonical topic within namespace and collection, threshold from config, advisory lock per collection, weights in `topic_chunk`, `document_count` upkeep, alias chains collapsed, `resolve_topic_ids()`.
+Tests first: `test_same_concept_in_two_documents_merges`, `test_distinct_concepts_stay_separate`, `test_alias_resolves_to_canonical`, `test_alias_chain_collapses_on_second_merge`, `test_concurrent_indexing_creates_no_duplicate_topics`, plus isolation read, update, and delete.
+Verify: GATE+I.
+
+**P1-34: Wire topics into indexing; topic and status routes.** `python-coder`. Depends on: P1-27, P1-33.
+Files: `qumind/core/ingestion/service.py` (topic step plus cleanup on swap and delete), `qumind/api/v1/topics.py` (`GET topics`, cursor pagination, canonical only, hides `document_count = 0` per A12), `GET .../status`, OpenAPI snapshot.
+Tests first: `test_reindex_removes_old_topic_links`, `test_topics_endpoint_returns_canonical_ids_only`, `test_topics_pagination_cursor`, `test_collection_status_counts`.
+Verify: GATE+I and snapshot check.
+
+### M1.6 Retrieval
+
+**P1-35: Retrieval base and `full_scope`.** `rag-engineer`. Depends on: P1-27.
+Files: `qumind/core/retrieval/{schemas.py,repo.py,full_scope.py,budget.py,errors.py}`. `RetrievalScope{namespace_id, collection_ids, path_prefix?, embedding_model}`; collections are validated in the namespace and the list is never widened. Output is `RetrievedContext`. Path ordering uses `sort_order` and then ordinal.
+Tests first: `test_full_scope_respects_allow_list`, `test_full_scope_orders_by_path_then_ordinal`, `test_full_scope_signals_scope_too_large`, `test_path_prefix_filters_every_listed_collection`, `test_only_indexed_version_chunks_returned`, plus isolation.
+Verify: GATE+I.
+
+**P1-36: `coverage` strategy and automatic selection.** `rag-engineer`. Depends on: P1-34, P1-35.
+Files: `qumind/core/retrieval/{coverage.py,planner.py}`. Proportional budget with a minimum per group, topic rotation against `recent_topic_ids`, best chunks per topic by weight, A13 overflow handling. `planner.plan_scope_retrieval()` picks `full_scope` if it fits and `coverage` otherwise.
+Tests first: `test_coverage_includes_every_top_level_group`, `test_coverage_rotates_away_from_recent_topics`, `test_coverage_falls_back_when_all_topics_recent`, `test_coverage_reports_uncovered_groups_when_overflowing`, `test_coverage_respects_allow_list_and_budget`, `test_planner_selects_full_scope_when_fits`.
+Verify: GATE+I and EVAL (once P1-47 exists, record before and after).
+
+**P1-37: `targeted` strategy.** `rag-engineer`. Depends on: P1-33, P1-35.
+Files: `qumind/core/retrieval/targeted.py`. Resolves aliases; drops topics outside the namespace or allow-list (A12); combines linked chunks with vector search using the topic embedding (filters in the same statement, iterative scan per B19, active `embedding_model`); dedupes; fits the budget.
+Tests first: `test_targeted_returns_only_linked_or_near_chunks`, `test_targeted_respects_allow_list`, `test_targeted_resolves_aliases`, `test_topic_from_other_namespace_treated_as_unknown`, `test_targeted_never_mixes_embedding_models`.
+Verify: GATE+I.
+
+### M1.7 Jobs, worker, webhooks, purge
+
+**P1-38: Migration 0007: job, webhook_delivery, sweeper functions.** `db-migration-specialist`. Depends on: P1-17.
+Files: `migrations/versions/<date>_0007_create_jobs.py` (`UNIQUE (client_app_id, idempotency_key)`, a `request_fingerprint` column for A6, RLS, `SECURITY DEFINER` functions per B16 with `search_path` pinned), `qumind/core/jobs/models.py`.
+Tests first: up/down/up, RLS isolation, `test_sweeper_function_returns_only_ids_and_namespace_ids`.
+Verify: GATE+I.
+
+**P1-39: Pipeline contract and registry.** `python-coder`. Depends on: P1-16, P1-35.
+Files: `qumind/core/jobs/{pipeline.py,registry.py}` (B11, A7), `tests/fakes/echo_pipeline.py` (B22). `PipelineContext` carries namespace_id, job_id, gateway, retrieval, recorder, and a logger.
+Tests first: `test_registry_loads_entry_points`, `test_duplicate_pipeline_name_rejected`, `test_echo_pipeline_runs_with_context`.
+Verify: GATE.
+
+**P1-40: Job service.** `python-coder`. Depends on: P1-38, P1-39, P1-10.
+Files: `qumind/core/jobs/{schemas.py,repo.py,service.py,errors.py}`. Submit applies `require_active`, input validation through the registry, `prevalidate`, and the idempotency rules from A6. State transitions and attempts are tracked.
+Tests first: `test_same_idempotency_key_returns_same_job`, `test_same_key_other_namespace_conflicts`, `test_same_key_different_body_conflicts`, `test_frozen_namespace_rejects_new_jobs`, `test_invalid_transition_rejected`, plus isolation read, update, and delete.
+Verify: GATE+I.
+
+**P1-41: arq adapter and worker entrypoint.** `python-coder`. Depends on: P1-40, P1-27. Check B1 before adding the dependency.
+Files: `qumind/core/jobs/arq_queue.py`, `qumind/worker/{main.py,tasks.py}` (thin: `index_document`, `fetch_file`, `run_job`, `deliver_webhook`, `purge_namespace`, `sweep`). Messages carry `namespace_id`. `run_job`: up to 3 attempts on transient errors, then `model_unavailable`. Runtime `content_not_ready` check.
+Tests first (integration, Redis testcontainer): `test_run_job_succeeds_and_records_output`, `test_transient_failures_retry_then_model_unavailable`, `test_job_on_unindexed_collection_fails_content_not_ready`, `test_sweeper_requeues_stale_queued_jobs`.
+Verify: GATE+I.
+
+**P1-42: Job routes.** `python-coder`. Depends on: P1-41.
+Files: `qumind/api/v1/jobs.py`. `POST` returns `202 {job_id}` or `200` for a duplicate; the request body is a discriminated union on `pipeline` built from the registry. `GET` returns status, output or error, and the usage summary. OpenAPI snapshot.
+Tests first: `test_post_job_returns_202_then_200_on_duplicate`, `test_get_job_in_other_namespace_returns_404`, `test_frozen_namespace_post_returns_409_namespace_frozen`, snapshot.
+Verify: GATE+I and snapshot check.
+
+**P1-43: Webhooks.** `python-coder`. Depends on: P1-41, P1-09.
+Files: `qumind/core/jobs/{webhooks.py,webhook_schemas.py}` (A5 versioned models, HMAC over `timestamp + "." + body`, `delivery_id`), retries with backoff, `webhook_delivery` rows, sweeper for due deliveries, skipped when no URL is set, HTTPS URL required in production.
+Tests first: `test_signature_verifies_with_client_secret`, `test_receiver_rejects_older_than_5_minutes` (via `time-machine`), `test_delivery_retries_with_backoff_then_gives_up`, `test_payload_matches_v1_schema_snapshot`, `test_no_webhook_url_skips_delivery`.
+Verify: GATE+I.
+
+**P1-44: Namespace purge.** `python-coder` (with `db-migration-specialist` review). Depends on: P1-41, P1-22, O11.
+Files: `DELETE /v1/namespaces/{ns}` in `qumind/api/v1/namespaces.py`; purge service in `qumind/core/tenancy/service.py` (admin role, explicit `namespace_id` filters, FK-ordered hard delete, file prefix delete, queued jobs cancelled, pending webhooks dropped). A migration for the `purging` status is needed only if O11 is async.
+Tests first: `test_purge_deletes_all_rows_and_files`, `test_purge_leaves_other_namespaces_untouched`, `test_purged_namespace_returns_404`, `test_put_during_purge_returns_409_namespace_purging`.
+Verify: GATE+I and snapshot check.
+
+**P1-45: Rate limiting.** `python-coder`. Depends on: P1-11, P1-41.
+Files: `qumind/api/ratelimit.py` (Redis fixed window per client app, configurable; `429` plus `Retry-After`, A8).
+Tests first: `test_requests_over_limit_return_429_with_retry_after`, `test_limits_are_per_client_app`.
+Verify: GATE+I.
+
+### M1.8 Harness, evals, operations
+
+**P1-46: CLI harness: ingest and retrieve.** `python-coder`. Depends on: P1-36, P1-37.
+Files: `qumind/cli/{harness.py,inline_queue.py}`, `samples/` (synthetic English and Indonesian). `ingest ./samples` creates or uses a local dev client app and namespace and indexes in process. `retrieve --strategy coverage|targeted` prints the context, for debugging.
+Tests first (integration): `test_cli_ingest_indexes_samples_against_fake_server`, `test_cli_retrieve_prints_chunk_ids`.
+Verify: GATE+I, then a manual run: `uv run python -m tests.fakes.model_server & uv run qumind-cli ingest ./samples`.
+
+**P1-47: Eval runner and retrieval suite.** `rag-engineer`. Depends on: P1-46.
+Files: `evals/{__init__.py,run.py,metrics.py,suites/smoke.py,suites/full.py}`, `evals/data/synthetic/{en,id}/` (synthetic only), `evals/baselines/smoke.json`. Phase 1 metrics: coverage evenness (normalized entropy across groups), targeted recall at budget, topic-merge purity against labelled concept clusters, index latency, and tokens per document. `--models fake|local` option.
+Tests first: `test_metrics_coverage_evenness_known_values`, `test_runner_fails_when_below_baseline_tolerance`.
+Verify: GATE and EVAL.
+
+**P1-48: Container image and full CI.** `devops-ci`. Depends on: P1-42, P1-47.
+Files: `Dockerfile` (multi-stage, non-root, `uv sync --frozen --no-dev`, base image digest-pinned), compose `api` and `worker` services, `.github/workflows/ci.yaml` additions: integration (testcontainers), migration up/down/up, OpenAPI diff, EVAL smoke against the fakes, combined coverage (B23).
+Verify: `docker build .`, `docker compose up -d && curl -fsS localhost:8000/readyz`, CI green.
+
+**P1-49: Observability.** `python-coder`. Depends on: P1-41.
+Files: `qumind/core/observability.py` (OTel setup, off by default; FastAPI, httpx, and SQLAlchemy instrumentation; queue-depth gauge), logging bound with `job_id` and `namespace_id`.
+Tests first: `test_no_document_text_logged_at_info`, `test_tracing_disabled_by_default`, `test_queue_depth_metric_reported`.
+Verify: GATE.
+
+**P1-50: Phase 1 exit verification.** `qa-gatekeeper`, then `qumind-architect` review. Depends on: all of the above.
+Files: `tests/integration/test_e2e_phase1.py` (exit criterion 6).
+Verify: GATE+I, combined coverage, EVAL, the `qa-gatekeeper` checklist, the vocabulary grep, and an isolation-test inventory. The architect reviews `git diff main...HEAD` and checks the spec.
+
+---
+
+## 6. Phase 2 tasks (`assessment`)
+
+P2-01 to P2-07 can start once **M1.3 and M1.6** are done. They don't need webhooks. P2-08 and later need M1.7.
+
+**P2-01: Assessment schemas.** `rag-engineer`. Depends on: P1-39.
+Files: `qumind/pipelines/assessment/{__init__.py,schemas.py}`. Input with limits (A11); output as a discriminated union per `question_type` with the answer-key shapes from spec §6.8; `shortfall`; `prompt_version`; `usage`.
+Tests first: `test_multiple_choice_requires_exactly_one_correct_choice`, `test_options_between_2_and_6`, `test_fill_in_the_blank_requires_single_blank_marker`, `test_question_count_over_max_rejected`, `test_output_requires_topic_and_source_ids`.
+Verify: GATE.
+
+**P2-02: Assessment retrieval planning.** `rag-engineer`. Depends on: P2-01, P1-36, P1-37.
+Files: `qumind/pipelines/assessment/retrieval.py` (scope mapping: `collection` and `path_prefix` go to the core planner, `topics` goes to `targeted`) and `prevalidate` (A7, A12).
+Tests first: `test_collection_scope_uses_planner`, `test_topics_scope_uses_targeted`, `test_all_unknown_topics_fail_invalid_job_input`.
+Verify: GATE+I.
+
+**P2-03: Generation.** `rag-engineer`. Depends on: P2-02, P1-19.
+Files: `qumind/pipelines/assessment/{generate.py,prompts/generate_questions.v1.md.j2,prompts/manifest.yaml}` (B25, B26). Distributes `question_count` across groups, topics, and types. `language: auto` means the sources' language, stated explicitly in the prompt. Explanations are optional. The envelope is strict and items are lenient (B21). Includes a fake `generator` responder.
+Tests first: `test_short_ids_mapped_back_to_uuids`, `test_unknown_short_ids_dropped`, `test_generation_distributes_types_and_groups`, `test_language_instruction_follows_sources`.
+Verify: GATE and EVAL.
+
+**P2-04: Schema gate.** `rag-engineer`. Depends on: P2-03.
+Files: `qumind/pipelines/assessment/gates.py` (`Gate` Protocol, `SchemaGate`), `tests/fixtures/assessment/gates/`.
+Tests first: `test_schema_gate_keeps_valid_fixture`, `test_schema_gate_drops_mc_with_two_correct`, `test_schema_gate_drops_uncited_question`, `test_schema_gate_drops_citation_outside_context`.
+Verify: GATE.
+
+**P2-05: Grounding gate.** `rag-engineer`. Depends on: P2-04.
+Files: `gates.py` (`GroundingGate`), `prompts/verify_grounding.v1.md.j2`, fake `verifier` responder. The verifier sees only the cited chunks and the question, answers blind, and gives a support verdict. Code compares the blind answer with the key (MC and TF compared exactly; fill-in and short answer use the A11 normalization, then the verifier's verdict).
+Tests first: `test_grounding_keeps_supported_question`, `test_grounding_drops_key_mismatch`, `test_grounding_drops_unsupported_verdict`, `test_verifier_never_sees_uncited_chunks`, `test_verifier_role_used_not_generator`.
+Verify: GATE and EVAL.
+
+**P2-06: Ambiguity gate.** `rag-engineer`. Depends on: P2-05.
+Files: `gates.py` (`AmbiguityGate`, multiple choice only), `prompts/check_ambiguity.v1.md.j2`.
+Tests first: `test_ambiguity_drops_mc_with_two_defensible_options`, `test_ambiguity_keeps_clear_mc`, `test_ambiguity_skips_non_mc`.
+Verify: GATE and EVAL.
+
+**P2-07: Dedup gate.** `rag-engineer`. Depends on: P2-04, P1-26.
+Files: `gates.py` (`DedupGate`: embeds the question text with the `embedder` role, threshold from config, keeps the first occurrence, metered).
+Tests first: `test_dedup_drops_near_duplicate`, `test_dedup_keeps_distinct_questions`, `test_dedup_across_regeneration_rounds`.
+Verify: GATE.
+
+**P2-08: Pipeline orchestration.** `rag-engineer`. Depends on: P2-05, P2-06, P2-07, P1-41.
+Files: `qumind/pipelines/assessment/pipeline.py`, with the entry point in `pyproject.toml`. Steps: retrieve, generate, gates in order, regeneration (max 2 rounds, missing count only, existing stems passed in to avoid repeats), `shortfall`, failure below the configurable 50% threshold (`generation_shortfall`), and `prompt_version` set.
+Tests first: `test_gates_run_in_spec_order`, `test_regenerates_only_missing_count_max_two_rounds`, `test_shortfall_reported_honestly`, `test_job_fails_below_half_survivors`, `test_no_gate_failed_item_ever_returned`, `test_transient_model_error_bubbles_for_job_retry`.
+Verify: GATE+I and EVAL.
+
+**P2-09: API, webhook, and CLI wiring.** `python-coder`. Depends on: P2-08, P1-42, P1-43.
+Files: job union picks up `assessment` automatically through the registry; OpenAPI snapshot; webhook payload snapshot with assessment output; `qumind/cli/harness.py` gets an `assess` command.
+Tests first: `test_post_assessment_job_end_to_end_with_webhook`, `test_cli_assess_prints_valid_output`, snapshots.
+Verify: GATE+I and snapshot check.
+
+**P2-10: Golden set (English and Indonesian).** `rag-engineer`. Depends on: P1-47. Blocked for final labels on O8.
+Files: `evals/data/synthetic/{en,id}/assessment/`: synthetic collections; labelled seed questions with correct keys; **seeded bad-key and ambiguous fixtures** for gate precision and recall; a README with provenance. No real client data.
+Tests first: `test_golden_set_schema_valid`, `test_every_language_has_bad_key_fixtures`.
+Verify: GATE.
+
+**P2-11: Assessment eval metrics.** `rag-engineer`. Depends on: P2-08, P2-10.
+Files: `evals/suites/{smoke.py,full.py}` and `evals/metrics.py` additions. Measures grounding and ambiguity gate precision and recall on the seeded fixtures; answer-key correctness via (a) a human-audit sample export (CSV) and (b) a judge-model proxy; duplicate rate, coverage evenness, latency, tokens per job, and the shortfall rate. Each metric is reported per language.
+Tests first: `test_gate_precision_recall_known_values`, `test_audit_export_contains_sources_and_key`.
+Verify: EVAL, with baselines committed in `evals/baselines/smoke.json`.
+
+**P2-12: Real-model eval runbook and run.** `devops-ci` (environment) and `rag-engineer` (run and report). Depends on: P2-11, O1, O9.
+Files: `docs/runbooks/real-model-evals.md`, compose `gpu` profile settings, an optional `workflow_dispatch` job for a self-hosted GPU runner.
+Verify: `uv run python -m evals.run --suite full --models local` with the numbers attached to the PR (Phase 2b).
+
+**P2-13: Phase 2 exit verification.** `qa-gatekeeper`, then a `qumind-architect` final review and spec update. Depends on: all of the above.
+Verify: GATE+I, combined coverage, EVAL, the checklist, and the spec §6.8 text matched to the implementation.
+
+---
+
+## 7. Milestones and checkpoints
+
+| Milestone | Tasks | Checkpoint |
+|---|---|---|
+| M1.1 Foundation | P1-00 to P1-05 | GATE green on the scaffold; architecture tests live; compose up |
+| M1.2 Control plane | P1-06 to P1-13 | RLS harness plus first isolation tests; authenticated namespace API; OpenAPI snapshot in place |
+| M1.3 Gateway and metering | P1-14 to P1-19 | Fake server; structured output with repair; every call metered |
+| M1.4 Ingestion | P1-20 to P1-30 | md, txt, and pdf indexed; idempotency proven; previous version served during re-index. **Needs O1 (dimension) and O3.** |
+| M1.5 Topics | P1-31 to P1-34 | Canonical topics and aliases; topics API |
+| M1.6 Retrieval | P1-35 to P1-37 | All three strategies with allow-list and coverage tests. **Phase 2 may start in parallel.** |
+| M1.7 Jobs | P1-38 to P1-45 | Echo job end to end with a signed webhook; purge; rate limits |
+| M1.8 Harness, evals, ops | P1-46 to P1-50 | **Phase 1 exit** (architect review) |
+| M2.1 Generation | P2-01 to P2-03 | Raw questions from fakes, cited |
+| M2.2 Gates | P2-04 to P2-07 | Keep and drop fixtures for every gate |
+| M2.3 Pipeline | P2-08, P2-09 | Assessment job end to end via API and CLI (**Phase 2a**) |
+| M2.4 Quality | P2-10 to P2-13 | Golden set; real-model numbers against O2 thresholds (**Phase 2b**) |
+
+Rough size: Phase 1 is about 51 tasks, or 35 to 45 engineer-days. Phase 2 is about 13 tasks, or 10 to 14 engineer-days, plus real-model eval iterations, which depend on O1 and O2. These estimates are indicative only.
+
+---
+
+## 8. Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Filtered HNSW returns fewer than k rows, or the planner skips the filters | Too little context, or a pressure to post-filter | B19 (pgvector ≥ 0.8 iterative scans), EXPLAIN and recall tests in P1-25 and P1-37 |
+| RLS misconfiguration (owner role used at runtime, unset context) | Cross-namespace leak (security incident) | Non-owner app role, `FORCE RLS`, fail-closed `NULLIF` policy, `test_app_role_cannot_bypass_rls`, explicit `namespace_id` in every query |
+| Model choice (O1) late or changes the dimension | Migration 0005 rework; Phase 2b blocked | Fixed 1024 recommendation; dimension check at startup; keep 0005 unmerged until O1 |
+| Fake-model evals give false confidence | Bad keys reach clients | Phase 2b real-model sign-off is a hard gate; seeded bad-key fixtures; human audit sample (O8) |
+| Verifier shares blind spots with the generator | Grounding gate misses bad keys | Different model family for `verifier` (spec §6.9); measure gate recall per language |
+| Indonesian quality of local models | Fails the Indonesian parity threshold | Indonesian in every suite from Phase 1; evaluate candidates early (P2-12 can start once P2-08 lands) |
+| pypdfium2 gives weak structure for PDFs | Poor chunks for PDF-heavy clients | Parser Protocol; Docling adapter later if evals show a gap |
+| arq maintenance status | Library risk | `TaskQueue` Protocol; DB is the source of truth; swap candidates noted (B1) |
+| SSRF through file fetch URLs or webhook URLs | Internal network exposure | P1-30 controls; HTTPS webhook URLs required in production; webhook URLs set by the operator via CLI only |
+| Topic-merge races and threshold sensitivity | Duplicate or over-merged topics | Advisory lock; merge-purity eval metric; threshold in config |
+| Docker is required for integration tests on macOS | Developer friction | Document Docker Desktop or colima; unit tests stay Docker-free |
+| No git remote yet (O9) | CI can't gate early tasks | Run GATE+I locally until the remote exists; `qa-gatekeeper` reports actual output |
+
+---
+
+## 9. Out of scope (Phases 1 and 2)
+
+- `similarity` retrieval, hybrid full-text search, the `reranker` role implementation, and the `doc_qa`, `summarize`, and `extract` pipelines (spec §8.3). The `reranker` role exists in the config enum only.
+- Essay or open-ended questions and AI grading; storing end-user data; billing or invoicing; an admin UI; self-serve signup (spec §2 non-goals).
+- Image or OCR extraction from PDFs; Docling; S3-compatible storage; background re-embedding for a model change. The design allows for each, but none is built.
+- Indexing webhooks (clients poll `GET .../status`). Data-retention TTL jobs (pending O5).
+- Any client integration or client-specific mapping (client repos only).
+- Production deployment topology and scaling (spec §10, later).

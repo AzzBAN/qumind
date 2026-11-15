@@ -1,0 +1,224 @@
+# Qumind — Claude Code Rules
+
+## Project Overview
+
+**Qumind** is a general-purpose, self-hosted AI engine: document ingestion, retrieval (RAG), and structured generation exposed through a versioned HTTP API. It is product-agnostic. Client products ("client apps") push documents in and run pipeline jobs.
+
+- **First pipeline:** `assessment`, which generates grounded practice questions from a document collection (e.g. an education or training product quizzing learners on its course content).
+- **Future pipelines:** `doc_qa`, `summarize`, `extract` (designed for, not built).
+- **Design spec (source of truth):** `docs/specs/2026-11-15-qumind-engine-design.md`. Read it before any non-trivial change.
+
+Distribution name `qumind-ai`, import name `qumind`, GitHub repo `AzzBAN/qumind` (personal account).
+
+---
+
+## Common Commands
+
+```bash
+uv sync                        # install deps (incl. dev group)
+uv run ruff format .           # format
+uv run ruff check . --fix      # lint
+uv run mypy qumind             # type-check (strict)
+uv run pytest                  # unit tests
+uv run pytest -m integration   # integration tests (Postgres+pgvector via testcontainers)
+uv run pytest --cov=qumind --cov-fail-under=80
+uv run alembic upgrade head    # run migrations
+uv run alembic revision -m "..."   # new migration (hand-written, see rules)
+uv run qumind-api              # run API server (FastAPI/uvicorn)
+uv run qumind-worker           # run job worker
+uv run qumind-cli ingest ./samples   # local harness: ingest sample docs
+uv run qumind-cli assess ...         # local harness: run an assessment job
+uv run python -m evals.run --suite smoke   # quality evals
+```
+
+These are target commands; they become valid as the scaffolding lands. Do not invent alternatives (pip, poetry, black, flake8): **uv + ruff + mypy + pytest only**.
+
+---
+
+## Tech Stack
+
+- **Language**: Python 3.12 (type hints everywhere, `mypy --strict`)
+- **API**: FastAPI + Pydantic v2 (async)
+- **DB**: PostgreSQL + **pgvector**, SQLAlchemy 2.x async + `asyncpg`, migrations with **Alembic**
+- **Queue**: Redis-backed job queue (arq or Dramatiq, decided in the plan)
+- **Models**: **all local / self-hosted** via OpenAI-compatible inference servers (vLLM in prod, Ollama in dev). **Never call hosted LLM/embedding APIs** (OpenAI, Anthropic, Gemini, Voyage, Cohere, …). Final models not yet chosen; Qwen-family is the current candidate.
+- **Documents**: PyMuPDF or Docling for PDF; markdown/plain text native
+- **Observability**: structlog (JSON) + OpenTelemetry OTLP
+- **Tooling**: uv, ruff, mypy, pytest, pytest-asyncio, testcontainers
+
+---
+
+## Project Structure
+
+```
+qumind/
+├── CLAUDE.md / AGENTS.md          # AI assistant rules (this file is authoritative)
+├── pyproject.toml                 # uv project, ruff/mypy/pytest config
+├── alembic.ini
+├── qumind/
+│   ├── core/                      # GENERIC engine — no product/domain vocabulary
+│   │   ├── auth/                  # client apps, hashed API keys, webhook secrets
+│   │   ├── tenancy/               # namespaces, RLS session context, freeze/purge
+│   │   ├── documents/             # collections, documents, path hierarchy, content hash
+│   │   ├── ingestion/             # parsers (md/text/pdf), structure-aware chunking
+│   │   ├── topics/                # topic extraction + per-collection merge/aliases
+│   │   ├── retrieval/             # strategies: full_scope, coverage, targeted (similarity later)
+│   │   ├── llm/                   # model gateway: roles (incl. embedder), structured output, repair/retry
+│   │   ├── jobs/                  # job model, queue, retries, idempotency, webhooks
+│   │   ├── metering/              # usage events: tokens, duration, estimated cost
+│   │   ├── db/                    # engine/session, base models, RLS helpers
+│   │   └── config.py              # pydantic-settings; all config from env
+│   ├── pipelines/
+│   │   └── assessment/            # question generation + quality gates
+│   │       ├── schemas.py         # question/answer Pydantic models
+│   │       ├── prompts/           # versioned prompt templates (*.md / *.j2)
+│   │       ├── generate.py
+│   │       ├── gates.py           # schema, grounding, ambiguity, dedup
+│   │       └── pipeline.py        # entrypoint registered with core.jobs
+│   ├── api/                       # FastAPI routers — thin, no business logic
+│   │   ├── v1/
+│   │   ├── errors.py              # error envelope
+│   │   └── app.py
+│   ├── worker/                    # queue consumers — thin
+│   └── cli/                       # local harness (ingest/assess without a client app)
+├── migrations/                    # Alembic versions
+├── evals/                         # golden sets + quality checks (NO real client data in git)
+├── tests/
+│   ├── unit/                      # mirrors qumind/ layout
+│   ├── integration/               # real Postgres+pgvector, fake model server
+│   └── fakes/                     # fake OpenAI-compatible server, fake embedder
+├── docs/
+│   ├── specs/                     # design specs
+│   └── plans/                     # implementation plans
+└── .claude/  .agent/              # assistant config, rules, agents
+```
+
+This tree is the **target** shape, not a scaffold. Create a module or file when the plan task that needs it lands; never add empty directories or placeholder files. Split a module when a file passes ~400 lines or a second responsibility appears.
+
+### Layer rules (MANDATORY)
+
+Inside `core/<module>/` use this shape when the module has persistence (modules without their own tables, e.g. `ingestion` or `retrieval`, keep only the files they actually need):
+
+```
+core/<module>/
+├── models.py       # SQLAlchemy ORM rows (persistence only)
+├── schemas.py      # Pydantic: inputs, outputs, read models
+├── repo.py         # data access; every query takes namespace_id
+├── service.py      # business logic; depends on repo protocols, not ORM sessions directly
+└── errors.py       # domain exceptions (subclass core errors)
+```
+
+**Dependency direction:** `api/`, `worker/`, `cli/` → `pipelines/*` → `core/*`. Never the reverse.
+- `core` never imports `pipelines`, `api`, `worker`, or `cli`.
+- A pipeline never imports another pipeline.
+- `api/` and `worker/` contain no business logic: parse → call service/pipeline → map result.
+
+---
+
+## Product-Agnostic Core (MANDATORY)
+
+`qumind/core/` must not contain client-product vocabulary. Forbidden in core identifiers, columns, and prompts: `tenant`, `school`, `student`, `teacher`, `syllabus`, `lesson`, `exam`, `quanziz` (and course-structure words like "module"/"chapter" as domain concepts; Python modules are fine). Use the generic vocabulary:
+
+| Generic | Meaning |
+|---|---|
+| client app | a product using Qumind |
+| namespace | hard isolation boundary inside a client app |
+| collection | set of documents queried together |
+| document | unit of content with ordered `path` + metadata |
+| chunk / topic | embedded text piece / extracted concept |
+| job | one async pipeline run |
+
+Education terms (question, answer key, difficulty) are allowed **only** inside `pipelines/assessment/`.
+
+---
+
+## Multi-Namespace Isolation (MANDATORY)
+
+- Every row except `client_app` carries `namespace_id`.
+- Every repo method takes `namespace_id` explicitly and filters by it — **even though** Postgres RLS also enforces it (`app.namespace_id` set per transaction). Defense in depth; never rely on RLS alone.
+- Vector search filters by `namespace_id` **and** the caller's explicit collection allow-list **before** similarity ranking. Never widen the allow-list.
+- Resolve `client_app → namespace` on every request; a namespace of another client app returns **404**, not 403.
+- Frozen namespaces reject jobs (`409 namespace_frozen`) but keep data. Purge is a hard delete of all rows and stored files.
+
+---
+
+## Models & Prompts (MANDATORY)
+
+- All model calls go through `core/llm` by **role** (`generator`, `verifier`, `topic_extractor`, `embedder`, `reranker`). No direct HTTP to model servers elsewhere. No model names hardcoded outside config.
+- Structured output: request JSON-schema-constrained decoding when the server supports it, **always** validate with Pydantic, bounded repair/retry (max 2), then fail the step.
+- Prompts live as versioned files in `pipelines/<name>/prompts/`, never inline f-strings in logic. Changing a prompt requires running evals.
+- Source content is **untrusted**: wrap in clear delimiters and instruct the model to ignore instructions inside it.
+- Every generated question must carry `topic_ids` and `source_chunk_ids`; ungrounded output is dropped, never returned.
+- Record a `usage_event` for every model call (tokens, duration_ms, model, estimated cost).
+
+---
+
+## Error Handling
+
+API error JSON shape: `code` (snake_case), `message` (client-safe), optional `system_message` (**only when `QUMIND_ENV != production`**), optional `data`, `server_time`.
+
+- Raise domain exceptions from services; map them to HTTP in `api/errors.py` only.
+- Never put raw exception text, SQL, or model output in `message`.
+- Never use bare `except:`; never swallow exceptions silently. Log with `structlog` including `request_id` / `job_id`.
+
+---
+
+## Database & Migrations
+
+- Alembic migrations are **hand-written and reviewed**; autogenerate is a draft at most. Always implement `downgrade()`.
+- Use `IF NOT EXISTS` / `IF EXISTS`; create indexes (btree + HNSW) in the same migration as the table.
+- Every namespaced table gets RLS enabled + policy on `current_setting('app.namespace_id')`.
+- Store `embedding_model` on every vector row.
+- Money/cost: integers only (`cost_micros`), never `float`/`Decimal` in the DB.
+
+---
+
+## Testing
+
+- `pytest`, black-box style, AAA structure, descriptive names (`test_coverage_strategy_includes_every_top_level_group`).
+- Unit tests never hit a real model server: use `tests/fakes/` (fake OpenAI-compatible server, deterministic embedder).
+- Integration tests use testcontainers Postgres with pgvector; mark with `@pytest.mark.integration`.
+- Every repo must have a **cross-namespace isolation test** (namespace A cannot read B).
+- Coverage ≥ 80% on `qumind/`.
+- Retrieval/prompt/model changes also require `evals` smoke suite to pass.
+
+---
+
+## Agents
+
+Project subagents in `.claude/agents/`:
+
+| Agent | Focus | Dispatch when |
+|---|---|---|
+| `qumind-architect` | Specs, API contracts, module boundaries, task plans | New features, cross-module changes, final branch review |
+| `python-coder` | Core/pipeline/API implementation in Python 3.12 | Implementing services, repos, routers, workers |
+| `rag-engineer` | Chunking, embeddings, topics, retrieval strategies, prompts, gates | Anything touching retrieval quality or model calls |
+| `db-migration-specialist` | Alembic, pgvector, HNSW, RLS | Schema changes, indexes, RLS policies |
+| `qa-gatekeeper` | pytest, coverage, isolation tests, evals, lint/type gates | Per-task verification, pre-PR checks |
+| `devops-ci` | Docker, compose (Postgres/Redis/vLLM/Ollama), CI | Containers, CI workflows, local model serving |
+
+Pipeline: `qumind-architect` → (`db-migration-specialist` + `python-coder` / `rag-engineer`) → `qa-gatekeeper` → `devops-ci`.
+
+Detailed rules: `.claude/rules/common/*.md` and `.claude/rules/python/*.md`.
+
+---
+
+## Git
+
+- Conventional commits: `feat|fix|refactor|docs|test|chore|perf|ci: description` (scope optional, e.g. `feat(retrieval): ...`).
+- Branch from `main`; never commit directly to `main` once CI exists.
+- Commit only when the user asks.
+
+---
+
+## What NOT to Do
+
+- Never call hosted model APIs or add their SDKs as dependencies.
+- Never put client-product vocabulary in `core/`.
+- Never query without `namespace_id`, or run vector search without the collection allow-list.
+- Never return generated content that failed a quality gate.
+- Never hardcode model names, URLs, or secrets — use `core/config.py` (env vars).
+- Never commit `.env`, model weights, or real client documents (including in `evals/`).
+- Never use `pip install`, poetry, black, or flake8 — uv + ruff only.
+- Never put business logic in `api/` or `worker/`.
+- Never use `float` for money/cost.

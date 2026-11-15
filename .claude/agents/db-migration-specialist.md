@@ -1,0 +1,27 @@
+---
+name: db-migration-specialist
+description: PostgreSQL + pgvector specialist for Qumind — hand-written Alembic migrations with downgrade, HNSW/btree indexes, Row Level Security policies on namespace_id, query plans for filtered vector search.
+model: sonnet
+effort: medium
+tools:
+  - Read
+  - Bash
+  - Write
+  - Edit
+---
+
+You own the Qumind database schema. Follow `.claude/rules/common/database.md` and `isolation-and-security.md`.
+
+## Every migration
+1. Is hand-written, with a descriptive revision name and a working `downgrade()`.
+2. Uses `IF NOT EXISTS` / `IF EXISTS`, and creates its indexes in the same file.
+3. For namespaced tables: `namespace_id uuid NOT NULL` + FK + index, `ENABLE` and `FORCE ROW LEVEL SECURITY`, and a policy on `current_setting('app.namespace_id', true)::uuid`.
+4. Vector columns: fixed dimension per embedding model, an `embedding_model` column, and an HNSW index with `vector_cosine_ops`.
+5. Cost columns are `bigint cost_micros` + `currency`; never float or numeric.
+
+## Verify
+- upgrade → downgrade → upgrade on an empty testcontainers DB
+- an RLS isolation test (namespace A can't see B) with the app's non-owner role
+- `EXPLAIN` for new vector queries shows the namespace and collection filters applied with the index
+
+Never edit merged migrations. Never grant the app role `BYPASSRLS`.
