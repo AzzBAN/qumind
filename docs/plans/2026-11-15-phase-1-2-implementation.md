@@ -1,6 +1,6 @@
 # Qumind Phase 1 + Phase 2 Implementation Plan
 
-> Status: **Draft for owner review.** No code exists yet.
+> Status: **Draft for owner review.** No code exists yet. 2026-11-15: owner approved §4 A1–A14 and the §3 defaults for O4, O5, O6, O7, O10, O11 (written into the spec by P1-00 as D10–D15). O1, O2, O3, O8, O9 remain open.
 > Source of truth: `docs/specs/2026-11-15-qumind-engine-design.md` (the spec). Rules: `CLAUDE.md`, `.claude/rules/**`.
 > Author: `qumind-architect`. Date: 2026-11-15.
 
@@ -100,37 +100,39 @@
 | **O1** | Final local models and hardware per role (spec §9). | Phase 2b sign-off, and B3 (embedding dimension) before migration 0005 merges. | Need at least a confirmed **embedder** and its dimension before task P1-25. |
 | **O2** | Quality thresholds for "use without human review" (answer-key correctness, grounding-gate recall on bad keys, max duplicate rate, Indonesian parity). | Phase 2b exit. | The spec names metrics but no targets. Suggested starting point: ≥ 98% answer-key correctness on surviving questions, ≥ 95% grounding-gate recall on seeded bad keys, ≤ 2% duplicates, with Indonesian within 2 points of English. |
 | **O3** | PDF library licence: accept AGPL PyMuPDF, buy its commercial licence, or use pypdfium2 (recommended). | P1-23. | |
-| **O4** | Freeze semantics: do already-queued or running jobs finish or fail when a namespace is frozen? Is ingestion allowed on a frozen namespace? | P1-09, P1-40. | Default if not decided: accepted jobs run to completion, new jobs get `409`, ingestion stays allowed. |
-| **O5** | Data retention: how long to keep job `input`/`output` (generated questions), `usage_event`, `webhook_delivery`, and original files after indexing. | P1-38, P1-44. | Plan default: keep until namespace purge. No TTL job in Phase 1. |
-| **O6** | Whether reported job `usage` includes failed attempts. | P1-17, P1-43. | Recommendation: report all attempts (true cost) with a per-attempt breakdown. This is metering, not billing. |
-| **O7** | Internal cost rates per model, and the currency. | Nothing at build time (rates are config). | |
+| **O4** (approved 2026-11-15, plan default) | Freeze semantics: do already-queued or running jobs finish or fail when a namespace is frozen? Is ingestion allowed on a frozen namespace? | P1-09, P1-40. | Default if not decided: accepted jobs run to completion, new jobs get `409`, ingestion stays allowed. |
+| **O5** (approved 2026-11-15, plan default) | Data retention: how long to keep job `input`/`output` (generated questions), `usage_event`, `webhook_delivery`, and original files after indexing. | P1-38, P1-44. | Plan default: keep until namespace purge. No TTL job in Phase 1. |
+| **O6** (approved 2026-11-15, plan default) | Whether reported job `usage` includes failed attempts. | P1-17, P1-43. | Recommendation: report all attempts (true cost) with a per-attempt breakdown. This is metering, not billing. |
+| **O7** (approved 2026-11-15, plan default) | Internal cost rates per model, and the currency. | Nothing at build time (rates are config). | |
 | **O8** | Who writes and clears the Indonesian golden set, and who does the human audit sample for answer-key correctness. | P2-10, P2-11. | Generated questions can't be scored automatically against fixed labels; see G11. |
 | **O9** | Create the GitHub repo (`AzzBAN/qumind`, private, personal account) and make the initial commit. Decide whether a GPU runner is available for real-model evals. | P1-05 (CI runs only once a remote exists); Phase 2b. | The repo has no commits. The first scaffold commit lands on `main` before CI exists. |
-| **O10** | Is provisioning client apps and webhook URLs CLI-only (no admin API)? | P1-12. | Consistent with the "no admin UI" non-goal. |
-| **O11** | Is namespace purge async (`202`, namespace returns `404` immediately) or synchronous? | P1-44. | Recommendation: async, with an internal `purging` status that is never exposed. A `PUT` on a purging key gets `409 namespace_purging`. |
+| **O10** (approved 2026-11-15, plan default) | Is provisioning client apps and webhook URLs CLI-only (no admin API)? | P1-12. | Consistent with the "no admin UI" non-goal. |
+| **O11** (approved 2026-11-15, plan default) | Is namespace purge async (`202`, namespace returns `404` immediately) or synchronous? | P1-44. | Recommendation: async, with an internal `purging` status that is never exposed. A `PUT` on a purging key gets `409 namespace_purging`. |
 
 ---
 
 ## 4. Proposed spec amendments (need owner approval, then task P1-00 applies them)
 
+> **A1–A14 approved by the owner 2026-11-15** and applied to the spec by P1-00.
+
 All of these are **additions to the unreleased v1 draft**. No client is integrated yet, so none of them is breaking. After v1 is published, the same changes would be classified as noted.
 
 | # | Amendment | Classification if made after v1 release |
 |---|---|---|
-| A1 | `api_key` and `client_app` are control-plane tables without `namespace_id`. `namespace` has RLS on `client_app_id` (B15). This corrects spec §6.3 and `CLAUDE.md`, which say "every row except client_app". | Internal |
-| A2 | `client_app.webhook_secret` is stored encrypted (B14). `api_key` gains `key_prefix`. | Internal |
-| A3 | `document` gains `indexed_content_hash` and `index_error JSONB`. `chunk` gains `collection_id` and `content_hash` (B17, B18). | Internal |
-| A4 | `usage_event.job_id` becomes **nullable**, and `document_id` (nullable) is added, with a CHECK that exactly one is set. This lets indexing calls (embed, topic extraction) be metered; the spec's schema can't record them (G4). | Usage-event contract: additive |
-| A5 | Webhook v1 payload: `{event: "job.completed", version: 1, delivery_id, job_id, namespace, pipeline, status, output \| error, usage, occurred_at}`. Signature header `X-Qumind-Signature: sha256=<hex>`, with `X-Qumind-Timestamp` in unix seconds. Delivery is **at least once**, so clients dedupe on `delivery_id` or `job_id`. | Webhook contract: additive fields |
-| A6 | Job submission: a duplicate `idempotency_key` in the **same** namespace returns `200` with the original job. The same key in a **different** namespace, or with a different request body, returns `409 idempotency_key_conflict` (G5). | Additive error |
-| A7 | Pipelines may declare an optional `prevalidate(ctx, input)` step that runs on `POST /jobs`, for cheap checks such as collection existence and unknown topic IDs, returning `422 invalid_job_input`. Readiness (`content_not_ready`) is still checked at run time, per spec §6.7. | Additive |
-| A8 | Error responses add `415 unsupported_media_type`, `429 rate_limited` (with `Retry-After`), and `503` on `/readyz`. `api-contracts.md` lists only 400/401/404/409/413/422/500. | Additive |
-| A9 | `PUT document` returns `200 {document_key, status, outcome}` where `outcome ∈ created \| content_changed \| metadata_changed \| unchanged \| stale_ignored`. | Additive |
-| A10 | A document's content comes from **either** inline `content` (markdown or text) **or** exactly one attached file. Attaching a file replaces the content source. A `PUT` without `content` and without a file leaves the document `pending` (G7). | Semantics: define now |
-| A11 | Assessment: `difficulty ∈ easy \| medium \| hard \| mixed`, and a per-question `difficulty` output field. `fill_in_the_blank` has exactly one blank in v1, marked `{{blank}}`, and `correct_answers` lists accepted variants. Short-answer normalization rule: NFKC, casefold, trim, collapse whitespace. `path_prefix` applies to every listed collection. `question_count` has a configurable max (default 50). | Additive |
-| A12 | Topics: topics with `document_count = 0` are hidden from listings. A `targeted` request whose topic IDs are all unknown or orphaned fails `invalid_job_input`; partially unknown IDs are dropped and reported in output metadata. | Semantics: define now |
-| A13 | `coverage` with more top-level groups than the budget or `question_count` can represent: represent as many groups as fit, prefer groups and topics not in `recent_topic_ids`, and report `uncovered_group_keys` in retrieval metadata, so even coverage holds **across a series of jobs** (G10). | Semantics: define now |
-| A14 | Spec §5 repo layout: drop `embeddings` from `qumind/core/{...}`; the embedder lives in `core/llm` (B27). `CLAUDE.md` is already updated. | Internal |
+| A1 (approved 2026-11-15) | `api_key` and `client_app` are control-plane tables without `namespace_id`. `namespace` has RLS on `client_app_id` (B15). This corrects spec §6.3 and `CLAUDE.md`, which say "every row except client_app". | Internal |
+| A2 (approved 2026-11-15) | `client_app.webhook_secret` is stored encrypted (B14). `api_key` gains `key_prefix`. | Internal |
+| A3 (approved 2026-11-15) | `document` gains `indexed_content_hash` and `index_error JSONB`. `chunk` gains `collection_id` and `content_hash` (B17, B18). | Internal |
+| A4 (approved 2026-11-15) | `usage_event.job_id` becomes **nullable**, and `document_id` (nullable) is added, with a CHECK that exactly one is set. This lets indexing calls (embed, topic extraction) be metered; the spec's schema can't record them (G4). | Usage-event contract: additive |
+| A5 (approved 2026-11-15) | Webhook v1 payload: `{event: "job.completed", version: 1, delivery_id, job_id, namespace, pipeline, status, output \| error, usage, occurred_at}`. Signature header `X-Qumind-Signature: sha256=<hex>`, with `X-Qumind-Timestamp` in unix seconds. Delivery is **at least once**, so clients dedupe on `delivery_id` or `job_id`. | Webhook contract: additive fields |
+| A6 (approved 2026-11-15) | Job submission: a duplicate `idempotency_key` in the **same** namespace returns `200` with the original job. The same key in a **different** namespace, or with a different request body, returns `409 idempotency_key_conflict` (G5). | Additive error |
+| A7 (approved 2026-11-15) | Pipelines may declare an optional `prevalidate(ctx, input)` step that runs on `POST /jobs`, for cheap checks such as collection existence and unknown topic IDs, returning `422 invalid_job_input`. Readiness (`content_not_ready`) is still checked at run time, per spec §6.7. | Additive |
+| A8 (approved 2026-11-15) | Error responses add `415 unsupported_media_type`, `429 rate_limited` (with `Retry-After`), and `503` on `/readyz`. `api-contracts.md` lists only 400/401/404/409/413/422/500. | Additive |
+| A9 (approved 2026-11-15) | `PUT document` returns `200 {document_key, status, outcome}` where `outcome ∈ created \| content_changed \| metadata_changed \| unchanged \| stale_ignored`. | Additive |
+| A10 (approved 2026-11-15) | A document's content comes from **either** inline `content` (markdown or text) **or** exactly one attached file. Attaching a file replaces the content source. A `PUT` without `content` and without a file leaves the document `pending` (G7). | Semantics: define now |
+| A11 (approved 2026-11-15) | Assessment: `difficulty ∈ easy \| medium \| hard \| mixed`, and a per-question `difficulty` output field. `fill_in_the_blank` has exactly one blank in v1, marked `{{blank}}`, and `correct_answers` lists accepted variants. Short-answer normalization rule: NFKC, casefold, trim, collapse whitespace. `path_prefix` applies to every listed collection. `question_count` has a configurable max (default 50). | Additive |
+| A12 (approved 2026-11-15) | Topics: topics with `document_count = 0` are hidden from listings. A `targeted` request whose topic IDs are all unknown or orphaned fails `invalid_job_input`; partially unknown IDs are dropped and reported in output metadata. | Semantics: define now |
+| A13 (approved 2026-11-15) | `coverage` with more top-level groups than the budget or `question_count` can represent: represent as many groups as fit, prefer groups and topics not in `recent_topic_ids`, and report `uncovered_group_keys` in retrieval metadata, so even coverage holds **across a series of jobs** (G10). | Semantics: define now |
+| A14 (approved 2026-11-15) | Spec §5 repo layout: drop `embeddings` from `qumind/core/{...}`; the embedder lives in `core/llm` (B27). `CLAUDE.md` is already updated. | Internal |
 
 ---
 
