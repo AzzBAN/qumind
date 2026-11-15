@@ -48,3 +48,22 @@ class ModelResponseInvalid(QumindError):  # noqa: N818  # parallels ModelUnavail
     def __init__(self, role: ModelRole) -> None:
         super().__init__(data={"role": role.value})
         self.role = role
+
+
+class StructuredOutputError(QumindError):
+    """The reply never validated against the requested schema, after all repair attempts.
+
+    A sibling of ``ModelResponseInvalid``, not a subclass: that one is a broken
+    OpenAI-compatible wire body; this one is a well-formed reply whose content does not fit
+    the caller's schema. Callers drop the item (spec §7); job runners never retry it.
+    ``data`` holds only the role and attempt count; the validation details are logged by
+    type and location, never with the model output.
+    """
+
+    code: ClassVar[str] = "structured_output_invalid"
+    default_message: ClassVar[str] = "The model did not return output in the expected format"
+
+    def __init__(self, role: ModelRole, *, attempts: int) -> None:
+        super().__init__(data={"role": role.value, "attempts": attempts})
+        self.role = role
+        self.attempts = attempts
