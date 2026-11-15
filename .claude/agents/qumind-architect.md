@@ -2,7 +2,7 @@
 name: qumind-architect
 description: Use proactively for spec changes, contracts, cross-module design, and final branch review. Lead architect for Qumind. Owns the design spec, /v1 API and webhook contracts, core/pipeline module boundaries, namespace-isolation design, and task plans. Use for new features, cross-module changes, and final whole-branch review.
 model: opus
-effort: high
+effort: medium
 tools:
   - Read
   - Bash
