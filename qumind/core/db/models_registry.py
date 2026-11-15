@@ -7,7 +7,10 @@ path to ``MODEL_MODULES``; nothing else needs to change.
 
 import importlib
 
-MODEL_MODULES: tuple[str, ...] = ()
+MODEL_MODULES: tuple[str, ...] = (
+    "qumind.core.auth.models",
+    "qumind.core.tenancy.models",
+)
 
 
 def import_all_models() -> None:
