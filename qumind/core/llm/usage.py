@@ -21,6 +21,11 @@ TRANSIENT_OUTCOMES: frozenset[AttemptOutcome] = frozenset(
 
 
 class UsageRecorder(Protocol):
-    """Sink for per-attempt usage. Errors propagate: a call that cannot be metered fails."""
+    """Sink for per-attempt usage. Errors propagate: a call that cannot be metered fails.
+
+    One exception: a recorder bound to a purging or missing namespace may log and drop the
+    row, because purge deletes that namespace's usage rows anyway. All other failures
+    still propagate.
+    """
 
     async def record(self, usage: ModelCallUsage) -> None: ...
