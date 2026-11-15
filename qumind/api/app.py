@@ -17,6 +17,7 @@ from qumind.core.auth.service import AuthService
 from qumind.core.config import Settings
 from qumind.core.db.engine import create_app_engine
 from qumind.core.db.session import Database
+from qumind.core.llm.startup import warn_unauthenticated_model_roles
 from qumind.core.tenancy.commands import NamespaceCommands
 
 MODEL_PROBE_TIMEOUT_S = 2.0
@@ -54,6 +55,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        warn_unauthenticated_model_roles(resolved)
         try:
             yield
         finally:

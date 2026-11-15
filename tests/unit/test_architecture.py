@@ -209,6 +209,26 @@ def test_layering_check_flags_metering_importing_llm(tmp_path: Path) -> None:
     assert [v.detail for v in violations] == ["metering must not import higher layer llm"]
 
 
+def test_layering_allows_llm_and_metering_importing_usage_types(tmp_path: Path) -> None:
+    root = build(
+        tmp_path,
+        {
+            "core/llm/usage.py": imports("usage_types:ModelCallUsage"),
+            "core/metering/models.py": imports("usage_types:AttemptOutcome"),
+        },
+    )
+
+    assert_clean(rules.check_core_layering(root))
+
+
+def test_layering_flags_usage_types_importing_llm(tmp_path: Path) -> None:
+    root = build(tmp_path, {"core/usage_types.py": "from qumind.core.llm import UsageRecorder\n"})
+
+    violations = rules.check_core_layering(root)
+
+    assert [v.detail for v in violations] == ["usage_types must not import higher layer llm"]
+
+
 VOCAB_CASES = {
     "identifier": ("core/documents/x.py", "def load_student() -> None:\n    pass\n"),
     "camel_class": ("core/documents/x.py", "class TenantRepo:\n    pass\n"),

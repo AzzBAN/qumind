@@ -114,3 +114,110 @@ def test_env_example_has_only_placeholder_values() -> None:
     line = next(ln for ln in text.splitlines() if ln.startswith("QUMIND_SECRET_ENCRYPTION_KEY="))
     key = line.split("=", 1)[1]
     assert base64.b64decode(key, altchars=b"-_", validate=True) == bytes(32)
+
+
+def test_settings_load_model_retry_and_batch_size_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("QUMIND_MODELS__EMBEDDER__BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("QUMIND_MODELS__EMBEDDER__MODEL", "local-embed")
+    monkeypatch.setenv("QUMIND_MODELS__EMBEDDER__BATCH_SIZE", "16")
+    monkeypatch.setenv("QUMIND_MODEL_RETRY__MAX_ATTEMPTS", "5")
+    monkeypatch.setenv("QUMIND_MODEL_RETRY__BACKOFF_MAX_S", "2.5")
+
+    settings = _load()
+
+    assert settings.models[ModelRole.EMBEDDER].batch_size == 16
+    assert settings.model_retry.max_attempts == 5
+    assert settings.model_retry.backoff_max_s == 2.5
+
+
+def test_model_retry_defaults_are_bounded() -> None:
+    retry = _load().model_retry
+
+    assert 1 <= retry.max_attempts <= 10
+    assert retry.backoff_max_s >= retry.backoff_multiplier_s
+
+
+@pytest.mark.parametrize("attempts", ["0", "11"])
+def test_model_retry_rejects_out_of_range_attempts(
+    monkeypatch: pytest.MonkeyPatch, attempts: str
+) -> None:
+    monkeypatch.setenv("QUMIND_MODEL_RETRY__MAX_ATTEMPTS", attempts)
+
+    with pytest.raises(ValidationError):
+        _load()
+
+
+FAKE_SERVER_API_KEY = "fake-model-server-key-123"
+
+
+def _set_generator(monkeypatch: pytest.MonkeyPatch, **fields: str) -> None:
+    monkeypatch.setenv("QUMIND_MODELS__GENERATOR__BASE_URL", "http://localhost:8000/v1")
+    monkeypatch.setenv("QUMIND_MODELS__GENERATOR__MODEL", "local-gen")
+    for name, value in fields.items():
+        monkeypatch.setenv(f"QUMIND_MODELS__GENERATOR__{name.upper()}", value)
+
+
+def test_role_cost_rates_default_to_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_generator(monkeypatch)
+
+    gen = _load().models[ModelRole.GENERATOR]
+
+    assert gen.input_cost_micros_per_1m_tokens is None
+    assert gen.output_cost_micros_per_1m_tokens is None
+
+
+def test_role_cost_rates_load_per_million_tokens_and_zero_means_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_generator(
+        monkeypatch,
+        input_cost_micros_per_1m_tokens="0",
+        output_cost_micros_per_1m_tokens="1500000",
+    )
+
+    gen = _load().models[ModelRole.GENERATOR]
+
+    assert gen.input_cost_micros_per_1m_tokens == 0
+    assert gen.output_cost_micros_per_1m_tokens == 1_500_000
+
+
+@pytest.mark.parametrize(
+    "field", ["input_cost_micros_per_1m_tokens", "output_cost_micros_per_1m_tokens"]
+)
+def test_role_cost_rates_reject_negative_values(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    _set_generator(monkeypatch, **{field: "-1"})
+
+    with pytest.raises(ValidationError):
+        _load()
+
+
+@pytest.mark.parametrize("field", ["input_cost_micros_per_1k", "output_cost_micros_per_1k"])
+def test_legacy_per_1k_cost_rate_fields_are_rejected(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    _set_generator(monkeypatch, **{field: "10"})
+
+    with pytest.raises(ValidationError):
+        _load()
+
+
+def test_role_api_key_is_optional(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_generator(monkeypatch)
+
+    assert _load().models[ModelRole.GENERATOR].api_key is None
+
+
+def test_role_api_key_loads_as_secret_and_is_masked(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_generator(monkeypatch, api_key=FAKE_SERVER_API_KEY)
+
+    settings = _load()
+
+    api_key = settings.models[ModelRole.GENERATOR].api_key
+    assert api_key is not None
+    assert api_key.get_secret_value() == FAKE_SERVER_API_KEY
+    for rendered in (repr(settings), str(settings), settings.model_dump_json()):
+        assert FAKE_SERVER_API_KEY not in rendered
