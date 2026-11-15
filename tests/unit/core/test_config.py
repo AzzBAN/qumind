@@ -51,7 +51,6 @@ def test_settings_have_no_default_model_names() -> None:
     assert settings.models == {}
     assert settings.embedding_dimensions == 1024
     assert settings.env is Env.DEVELOPMENT
-    assert settings.max_question_count == 50
 
 
 @pytest.mark.parametrize(

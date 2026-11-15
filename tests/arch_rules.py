@@ -33,7 +33,18 @@ FORBIDDEN_CORE_EDGES = frozenset({("llm", "metering")})
 
 # "module" is ordinary Python vocabulary, so it is only flagged in prompt files.
 CODE_VOCABULARY = frozenset(
-    {"tenant", "school", "student", "teacher", "syllabus", "lesson", "exam", "quanziz", "chapter"}
+    {
+        "tenant",
+        "school",
+        "student",
+        "teacher",
+        "syllabus",
+        "lesson",
+        "exam",
+        "quanziz",
+        "chapter",
+        "question",
+    }
 )
 PROMPT_VOCABULARY = CODE_VOCABULARY | {"module"}
 
