@@ -24,7 +24,7 @@ Write the failing test first, make it pass, then refactor. Bug fixes start with 
 ## Required tests
 
 - Cross-namespace isolation per repo (read, update, delete).
-- Idempotency: same `content_hash` → no re-embed; same `idempotency_key` → same job.
+- Idempotency: same `content_hash` on an indexed document → no re-embed; a `failed` document is re-queued (`reindex_queued`); same `idempotency_key` → same job.
 - Retrieval: `coverage` includes every top-level group; `targeted` returns only chunks linked or near the given topics; all strategies respect the allow-list.
 - Gates: each gate drops a known-bad fixture and keeps a known-good one.
 - Purge deletes rows and files.

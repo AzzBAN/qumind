@@ -33,7 +33,7 @@ A leak between namespaces means one school's content appears in another school's
 
 ## Input limits
 
-- Enforce max document size, max chunks per document, max `question_count`, max request body size. Reject with `400`/`413`, never truncate silently.
+- Enforce max document size, max chunks per document, max `question_count`, max request body size. Reject with `400`/`413`/`422` as appropriate, never truncate silently.
 - Rate-limit per client app at the API.
 
 ## Before any commit
