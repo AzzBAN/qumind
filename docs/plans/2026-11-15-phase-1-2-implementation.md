@@ -10,7 +10,8 @@
 |---|---|---|
 | M1.1 Foundation | P1-00 to P1-05 | Done. Pushed on `feat/scaffold` (PR #1, CI green). |
 | M1.2 Database and control plane | P1-06 to P1-13 | **Done** (namespace routes, OpenAPI snapshot, `qumind-api` entry point, admin CLI). Commits after `00919a0` are not pushed yet. |
-| M1.3 onward | P1-14 and later | Not started. Next: M1.3 (model gateway, fakes, metering). |
+| M1.3 Gateway and metering | P1-14 to P1-19 | **Done** (fakes, gateway, `usage_event` ledger, structured output with repair, prompt loader, metering service). Not pushed yet. |
+| M1.4 onward | P1-20 and later | Not started. Next: M1.4 (documents and ingestion); O1 (embedder and dimension) and O3 (PDF library) must be decided first. |
 
 Verified at P1-11: GATE green (144 unit tests); integration 68 passed; combined coverage 94%. The real DB, Redis, and model-server readiness probes in `qumind/api/health.py` have no tests against live services yet.
 
