@@ -63,3 +63,16 @@ async def seed_namespace(
                 {"c": client_app_id, "k": external_key},
             )
         ).scalar_one()
+
+
+async def set_namespace_status(
+    engine: AsyncEngine, client_app_id: uuid.UUID, namespace_id: uuid.UUID, status: str
+) -> None:
+    """Force a status (e.g. ``purging``) as the owner, under the client-app context."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.client_app_id', :c, true)"), {"c": str(client_app_id)}
+        )
+        await conn.execute(
+            text("UPDATE namespace SET status = :s WHERE id = :i"), {"s": status, "i": namespace_id}
+        )
