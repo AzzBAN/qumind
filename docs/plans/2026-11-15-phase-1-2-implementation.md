@@ -25,6 +25,11 @@ Decisions recorded while building M1.2:
 - Admin CLI: `set-webhook` generates and prints a new signing secret each run (re-running rotates it); client apps are referenced by UUID only. The webhook URL check only requires http(s) and a host, so it accepts localhost and private addresses. The webhook sender (M1.7) must re-validate and resolve the URL at send time (SSRF and DNS-rebinding guard), and production should require https.
 - Verified at P1-13: 173 unit tests, 97 integration tests, 94.7% combined coverage.
 
+M1.3 findings to carry forward:
+- **P1-44 needs a new migration:** `namespace` has FORCE RLS and no `DELETE` policy (0002 defines only select, insert, update), so the owner's `DELETE FROM namespace` removes 0 rows without raising. Add a `DELETE` policy for the privileged purge path (architect to design it) before the purge task. Found by the P1-17 integration test, which uses a temporary in-transaction policy to prove the FK check.
+- **Convention (architect, P1-17):** every namespaced table uses `namespace_id` FK `ON DELETE RESTRICT`; purge deletes rows explicitly first, as the owner with `app.namespace_id` set (FORCE RLS applies to the owner too), so the final namespace delete is an invariant check. `usage_event.job_id -> job.id` in 0007/P1-38 stays RESTRICT.
+- **P1-18:** record usage in its own short fenced transaction, not the step transaction, so a rolled-back step doesn't erase usage rows of failed calls. The app role has SELECT and INSERT only on `usage_event`; the repo exposes no update or delete. Do not cast summed tokens back to int4.
+
 Architect suggestions deferred (not blocking):
 - S2: `ensure_namespace` is unused and returns 404 for a purging key; remove it or align it with `put_namespace` before the admin CLI uses it.
 - S3: group `create_app` collaborators into a frozen dataclass, and add one shared core helper for "resolve under client-app context, then open a unit of work with the write fence" before P1-21.
