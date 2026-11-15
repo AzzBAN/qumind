@@ -51,10 +51,7 @@ async def test_freeze_of_unknown_namespace_maps_to_404_envelope(
     assert response.json()["code"] == "namespace_not_found"
 
 
-@pytest.mark.parametrize(
-    "key",
-    ["a b", "a@b", "caf%C3%A9", "%EF%BC%A1bc", ".hidden", "-lead", "a%2Fb", "a/b"],
-)
+@pytest.mark.parametrize("key", ["a b", "a@b", "caf%C3%A9", "%EF%BC%A1bc", ".hidden", "-lead"])
 async def test_put_rejects_disallowed_namespace_keys_with_422(
     make_client: ClientFactory, key: str
 ) -> None:
@@ -63,9 +60,21 @@ async def test_put_rejects_disallowed_namespace_keys_with_422(
 
     response = await client.put(f"/v1/namespaces/{key}", headers=AUTH)
 
-    assert response.status_code in (404, 422)
-    if response.status_code == 422:
-        assert response.json()["code"] == "validation_error"
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("key", ["a%2Fb", "a/b"])
+async def test_put_namespace_key_containing_slash_never_reaches_the_service_and_is_404(
+    make_client: ClientFactory, key: str
+) -> None:
+    client = make_client()
+    fake: FakeNamespaces = make_client.app.state.namespaces  # type: ignore[attr-defined]
+
+    response = await client.put(f"/v1/namespaces/{key}", headers=AUTH)
+
+    assert response.status_code == 404
     assert fake.calls == []
 
 

@@ -14,11 +14,13 @@ dependencies = [
     "redis>=8.1,<9",
     "sqlalchemy[asyncio]>=2.0,<3",
     "structlog>=25.5,<26",
+    "typer>=0.15,<1",
     "uvicorn>=0.40,<1",
 ]
 
 [project.scripts]
 qumind-api = "qumind.api.serve:main"
+qumind-cli = "qumind.cli.main:main"
 
 [dependency-groups]
 dev = [

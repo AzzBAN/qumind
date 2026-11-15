@@ -20,3 +20,18 @@ class SecretDecryptionError(QumindError):
 class InvalidSecretKeyError(ConfigurationError):
     code = "invalid_secret_encryption_key"
     default_message = "The secret encryption key is not configured correctly"
+
+
+class ClientAppNotFound(QumindError):  # noqa: N818  # name mirrors InvalidApiKey
+    code = "client_app_not_found"
+    default_message = "Client app not found"
+
+
+class ApiKeyNotFound(QumindError):  # noqa: N818
+    code = "api_key_not_found"
+    default_message = "API key not found or already revoked"
+
+
+class InvalidWebhookUrl(QumindError):  # noqa: N818
+    code = "invalid_webhook_url"
+    default_message = "The webhook URL must be an absolute http or https URL"
