@@ -1,8 +1,28 @@
 # Qumind Phase 1 + Phase 2 Implementation Plan
 
-> Status: **Draft for owner review.** No code exists yet. 2026-11-15: owner approved §4 A1–A14 and the §3 defaults for O4, O5, O6, O7, O10, O11 (written into the spec by P1-00 as D10–D15). 2026-11-15 follow-up: owner decided the P1-00 open items, written into the spec as D16–D20 (re-index on `PUT`, purge vs in-flight jobs, file deletion on document and collection delete, input-limit status codes, `usage_event` ledger); the affected tasks below are updated. 2026-11-15 second follow-up: owner confirmed the architect's reading of D16–D20 as written in the spec, and approved D21 (replaced files kept; spec §9.5 closed), D22 (`usage_event.collection_key` snapshot), and D23 (`max_question_count` lives in assessment pipeline config, not core config). 2026-11-15 third follow-up: owner chose D24 (the `namespace` RLS policy also admits `id = app.namespace_id`, so the D17 write fence works in worker context); B15, B16, P1-08, and P1-10 are updated. O1, O2, O3, O8, O9 remain open.
+> Status: **Approved for execution; see the Progress section below.** 2026-11-15: owner approved §4 A1–A14 and the §3 defaults for O4, O5, O6, O7, O10, O11 (written into the spec by P1-00 as D10–D15). 2026-11-15 follow-up: owner decided the P1-00 open items, written into the spec as D16–D20 (re-index on `PUT`, purge vs in-flight jobs, file deletion on document and collection delete, input-limit status codes, `usage_event` ledger); the affected tasks below are updated. 2026-11-15 second follow-up: owner confirmed the architect's reading of D16–D20 as written in the spec, and approved D21 (replaced files kept; spec §9.5 closed), D22 (`usage_event.collection_key` snapshot), and D23 (`max_question_count` lives in assessment pipeline config, not core config). 2026-11-15 third follow-up: owner chose D24 (the `namespace` RLS policy also admits `id = app.namespace_id`, so the D17 write fence works in worker context); B15, B16, P1-08, and P1-10 are updated. O1, O2, O3, O8, O9 remain open.
 > Source of truth: `docs/specs/2026-11-15-qumind-engine-design.md` (the spec). Rules: `CLAUDE.md`, `.claude/rules/**`.
 > Author: `qumind-architect`. Date: 2026-11-15.
+
+## Progress (updated 2026-11-15)
+
+| Milestone | Tasks | State |
+|---|---|---|
+| M1.1 Foundation | P1-00 to P1-05 | Done. Pushed on `feat/scaffold` (PR #1, CI green). |
+| M1.2 Database and control plane | P1-06 to P1-11 | Done. Committed through `66eeafa` (P1-11); the last commit is not yet pushed. |
+| M1.2 | P1-12 (namespace routes, OpenAPI snapshot), P1-13 (admin CLI) | Not started. |
+| M1.3 onward | P1-14 and later | Not started. |
+
+Verified at P1-11: GATE green (144 unit tests); integration 68 passed; combined coverage 94%. The real DB, Redis, and model-server readiness probes in `qumind/api/health.py` have no tests against live services yet.
+
+Decisions recorded while building M1.2:
+- API error codes: `malformed_request` (400), `validation_error` (422), `payload_too_large` (413), `not_ready` (503), `internal_error` (500). Bare Starlette errors map to `not_found`, `method_not_allowed`, `unsupported_media_type`, and `rate_limited`. Owner confirmed these names.
+- `qumind/api/health.py` was added beyond the P1-11 file list. `build_app()` is the production wiring. `uvicorn` and the `qumind-api` entry point are not wired yet.
+- Per-route `responses=` for 401, 413, 503 land with the routes in P1-12.
+
+Still open: O1, O2, O3, O8 (O1 and O3 block M1.4; O2 and O8 block Phase 2b).
+
+---
 
 ## 0. How to read this plan
 
