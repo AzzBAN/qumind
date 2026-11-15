@@ -17,7 +17,7 @@ CORE_FORBIDDEN_TARGETS = ADAPTERS | {"pipelines"}
 # Intra-core layers (plan B24), lowest first. Same-rank peers may import each other;
 # cycles are caught separately. Core areas not listed here are only cycle-checked.
 CORE_LAYERS: tuple[frozenset[str], ...] = (
-    frozenset({"errors", "config", "observability"}),
+    frozenset({"errors", "config", "observability", "usage_types"}),
     frozenset({"db"}),
     frozenset({"metering", "auth", "tenancy"}),
     frozenset({"llm"}),
@@ -28,7 +28,8 @@ CORE_LAYERS: tuple[frozenset[str], ...] = (
     frozenset({"jobs"}),
 )
 CORE_RANK = {area: rank for rank, areas in enumerate(CORE_LAYERS) for area in areas}
-# llm defines the UsageRecorder Protocol and metering implements it.
+# llm defines the UsageRecorder Protocol; metering implements it; shared value types live in
+# usage_types (layer 0).
 FORBIDDEN_CORE_EDGES = frozenset({("llm", "metering")})
 
 # "module" is ordinary Python vocabulary, so it is only flagged in prompt files.

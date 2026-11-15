@@ -73,10 +73,26 @@ DEFAULT_ROLE_MODELS: Mapping[ModelRole, str] = {
 
 @dataclass(frozen=True, slots=True)
 class HttpError:
-    """Reply with this status and an OpenAI-style error body (5xx, 429, ...)."""
+    """Reply with this status and an OpenAI-style error body (5xx, 429, ...).
+
+    ``retry_after_s`` adds a ``Retry-After`` header (whole seconds), as servers do on 429.
+    """
 
     status_code: int = HTTP_SERVER_ERROR
     message: str = "fake server error"
+    retry_after_s: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Redirect:
+    """Reply with a 3xx status and a ``Location`` header, and no body.
+
+    A client that follows it sends a second request to the same in-process app, which the
+    server records, so tests can prove redirects are not followed.
+    """
+
+    status_code: int
+    location: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +117,7 @@ class MalformedBody:
     """HTTP 200 whose response body itself is not JSON."""
 
 
-type Fault = HttpError | Timeout | InvalidJsonContent | SchemaViolation | MalformedBody
+type Fault = HttpError | Redirect | Timeout | InvalidJsonContent | SchemaViolation | MalformedBody
 type ScriptItem = str | Mapping[str, Any] | Fault
 
 
@@ -110,6 +126,7 @@ class RecordedRequest:
     path: str
     model: str
     body: Mapping[str, Any]
+    authorization: str | None = None
 
 
 # --- request bodies (unknown OpenAI parameters are ignored, as real servers do) -----------
@@ -244,9 +261,13 @@ class FakeModelServer:
             msg = f"unknown model {model!r}"
             raise ValueError(msg)
         if model in self._embedding:
-            content = [i for i in items if not isinstance(i, HttpError | Timeout | MalformedBody)]
+            transport_faults = HttpError | Redirect | Timeout | MalformedBody
+            content = [i for i in items if not isinstance(i, transport_faults)]
             if content:
-                msg = f"embedding model {model!r} only accepts HttpError, Timeout, MalformedBody"
+                msg = (
+                    f"embedding model {model!r} only accepts HttpError, Redirect, Timeout,"
+                    " MalformedBody"
+                )
                 raise ValueError(msg)
         self._scripts[model].extend(items)
 
@@ -279,7 +300,7 @@ class FakeModelServer:
             return parsed
         body, raw = parsed
         return await self._dispatch(
-            request.url.path, body.model, raw, self._chat, lambda item: self._chat_reply(body, item)
+            request, body.model, raw, self._chat, lambda item: self._chat_reply(body, item)
         )
 
     async def _embeddings(self, request: Request) -> Response:
@@ -288,7 +309,7 @@ class FakeModelServer:
             return parsed
         body, raw = parsed
         return await self._dispatch(
-            request.url.path, body.model, raw, self._embedding, lambda _: self._embed_reply(body)
+            request, body.model, raw, self._embedding, lambda _: self._embed_reply(body)
         )
 
     async def _models(self, _: Request) -> Response:
@@ -300,13 +321,19 @@ class FakeModelServer:
 
     async def _dispatch(
         self,
-        path: str,
+        request: Request,
         model: str,
         raw: Mapping[str, Any],
         registry: Mapping[str, object],
         reply: Callable[[ScriptItem | None], Response],
     ) -> Response:
-        self._requests.append(RecordedRequest(path=path, model=model, body=raw))
+        recorded = RecordedRequest(
+            path=request.url.path,
+            model=model,
+            body=raw,
+            authorization=request.headers.get("authorization"),
+        )
+        self._requests.append(recorded)
         if model not in registry:
             return _error(HTTP_NOT_FOUND, f"model {model!r} not found", code="model_not_found")
         self._in_flight[model] += 1
@@ -319,7 +346,9 @@ class FakeModelServer:
                 await asyncio.sleep(item.hang_s)
                 item = None
             if isinstance(item, HttpError):
-                return _error(item.status_code, item.message)
+                return _error(item.status_code, item.message, retry_after_s=item.retry_after_s)
+            if isinstance(item, Redirect):
+                return Response(status_code=item.status_code, headers={"Location": item.location})
             if isinstance(item, MalformedBody):
                 return Response(MALFORMED_BODY, media_type="application/json")
             return reply(item)
@@ -432,9 +461,12 @@ def _error_type(status_code: int) -> str:
     return "invalid_request_error"
 
 
-def _error(status_code: int, message: str, *, code: str | None = None) -> JSONResponse:
+def _error(
+    status_code: int, message: str, *, code: str | None = None, retry_after_s: int | None = None
+) -> JSONResponse:
     error = {"message": message, "type": _error_type(status_code), "param": None, "code": code}
-    return JSONResponse({"error": error}, status_code=status_code)
+    headers = {"Retry-After": str(retry_after_s)} if retry_after_s is not None else None
+    return JSONResponse({"error": error}, status_code=status_code, headers=headers)
 
 
 def main(argv: Sequence[str] | None = None) -> None:

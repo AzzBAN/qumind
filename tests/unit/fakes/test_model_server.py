@@ -17,6 +17,7 @@ from tests.fakes.model_server import (
     HttpError,
     InvalidJsonContent,
     MalformedBody,
+    Redirect,
     SchemaViolation,
     Timeout,
 )
@@ -142,6 +143,46 @@ async def test_fake_server_fault_injection_5xx_timeout_invalid_json(
         json.loads(content_of(invalid))
     assert content_of(recovered) == "recovered"
     assert server.in_flight("fake-generator") == 0
+
+
+async def test_fake_server_rate_limit_fault_sets_retry_after_header(
+    server: FakeModelServer, client: httpx.AsyncClient
+) -> None:
+    server.script("fake-generator", HttpError(status_code=429, retry_after_s=7), HttpError())
+
+    limited = await client.post("/chat/completions", json=chat_body("fake-generator"))
+    failed = await client.post("/chat/completions", json=chat_body("fake-generator"))
+
+    assert limited.status_code == 429
+    assert limited.headers["retry-after"] == "7"
+    assert limited.json()["error"]["type"] == "rate_limit_error"
+    assert "retry-after" not in failed.headers
+
+
+@pytest.mark.parametrize("status_code", [302, 307, 308])
+async def test_fake_server_redirect_fault_replies_with_location_and_no_body(
+    server: FakeModelServer, client: httpx.AsyncClient, status_code: int
+) -> None:
+    server.script("fake-generator", Redirect(status_code, "http://elsewhere.invalid/v1/x"))
+
+    response = await client.post("/chat/completions", json=chat_body("fake-generator"))
+
+    assert response.status_code == status_code
+    assert response.headers["location"] == "http://elsewhere.invalid/v1/x"
+    assert len(server.requests) == 1
+
+
+async def test_fake_server_records_the_authorization_header(
+    server: FakeModelServer, client: httpx.AsyncClient
+) -> None:
+    await client.post(
+        "/chat/completions",
+        json=chat_body("fake-generator"),
+        headers={"Authorization": "Bearer fake-key"},
+    )
+    await client.post("/chat/completions", json=chat_body("fake-generator"))
+
+    assert [r.authorization for r in server.requests] == ["Bearer fake-key", None]
 
 
 async def test_fake_server_schema_violation_fault_fails_pydantic_validation(
