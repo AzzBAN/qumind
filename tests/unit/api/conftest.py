@@ -13,6 +13,9 @@ from qumind.api.deps import ReadinessCheck
 from qumind.core.auth.errors import InvalidApiKey
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.config import Env, Settings
+from qumind.core.tenancy.errors import NamespaceNotFound
+from qumind.core.tenancy.models import NamespaceStatus
+from qumind.core.tenancy.schemas import NamespaceRead
 
 VALID_KEY = "qmk_valid"
 CLIENT_APP_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")
@@ -25,6 +28,50 @@ class FakeAuth:
         return ClientApp(
             id=CLIENT_APP_ID, name="fake", created_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
         )
+
+
+class FakeNamespaces:
+    """In-memory stand-in for the namespace use cases (one client app)."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, NamespaceRead] = {}
+        self.calls: list[tuple[str, uuid.UUID, str]] = []
+
+    def _row(self, key: str, status: NamespaceStatus = NamespaceStatus.ACTIVE) -> NamespaceRead:
+        return NamespaceRead(
+            id=uuid.uuid4(),
+            client_app_id=CLIENT_APP_ID,
+            external_key=key,
+            status=status,
+            created_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
+        )
+
+    async def put(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead:
+        self.calls.append(("put", client_app_id, external_key))
+        return self.rows.setdefault(external_key, self._row(external_key))
+
+    async def freeze(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead:
+        self.calls.append(("freeze", client_app_id, external_key))
+        if external_key not in self.rows:
+            raise NamespaceNotFound
+        row = self.rows[external_key].model_copy(
+            update={
+                "status": NamespaceStatus.FROZEN,
+                "frozen_at": dt.datetime(2026, 1, 2, tzinfo=dt.UTC),
+            }
+        )
+        self.rows[external_key] = row
+        return row
+
+    async def unfreeze(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead:
+        self.calls.append(("unfreeze", client_app_id, external_key))
+        if external_key not in self.rows:
+            raise NamespaceNotFound
+        row = self.rows[external_key].model_copy(
+            update={"status": NamespaceStatus.ACTIVE, "frozen_at": None}
+        )
+        self.rows[external_key] = row
+        return row
 
 
 class FakeCheck:
@@ -65,7 +112,12 @@ async def make_client() -> AsyncIterator[ClientFactory]:
         checks: Sequence[ReadinessCheck] = (),
         raise_app_exceptions: bool = False,
     ) -> httpx.AsyncClient:
-        app = create_app(make_settings(env, max_body), auth=FakeAuth(), readiness=checks)
+        app = create_app(
+            make_settings(env, max_body),
+            auth=FakeAuth(),
+            readiness=checks,
+            namespaces=FakeNamespaces(),
+        )
         factory.app = app  # type: ignore[attr-defined]  # test convenience
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions)
         client = httpx.AsyncClient(transport=transport, base_url="http://test")

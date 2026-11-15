@@ -12,7 +12,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 
 from qumind.api.deps import ReadinessCheck
-from qumind.api.errors import error_response
+from qumind.api.errors import ErrorEnvelope, error_response
 from qumind.core.config import ModelRoleSettings, Settings
 from qumind.core.db.session import Database
 from qumind.core.observability import get_logger
@@ -97,6 +97,12 @@ async def healthz() -> dict[str, str]:
     summary="Readiness probe",
     description="Returns 200 when the database, Redis and every model server are reachable, "
     "otherwise 503 with the per-dependency status.",
+    responses={
+        503: {
+            "model": ErrorEnvelope,
+            "description": "`not_ready`: a dependency is unavailable; `data.checks` lists each",
+        }
+    },
 )
 async def readyz(
     request: Request, checks: Annotated[Sequence[ReadinessCheck], Depends(get_readiness)]

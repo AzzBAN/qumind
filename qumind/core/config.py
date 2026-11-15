@@ -19,6 +19,9 @@ DEFAULT_EMBEDDING_DIMENSIONS = 1024
 DEFAULT_MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
 DEFAULT_MAX_CHUNKS_PER_DOCUMENT = 2000
 DEFAULT_MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
+DEFAULT_API_HOST = "127.0.0.1"
+DEFAULT_API_PORT = 8000
+MAX_PORT = 65535
 DEFAULT_ROLE_CONCURRENCY = 4
 DEFAULT_ROLE_TIMEOUT_S = 120.0
 
@@ -91,6 +94,9 @@ class Settings(BaseSettings):
     database_url: SecretStr
     admin_database_url: SecretStr
     redis_url: SecretStr
+
+    api_host: str = Field(default=DEFAULT_API_HOST, min_length=1)
+    api_port: int = Field(default=DEFAULT_API_PORT, ge=1, le=MAX_PORT)
 
     models: dict[ModelRole, ModelRoleSettings] = Field(default_factory=dict)
     embedding_dimensions: int = Field(default=DEFAULT_EMBEDDING_DIMENSIONS, ge=1)

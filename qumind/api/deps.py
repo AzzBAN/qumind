@@ -1,5 +1,6 @@
 """FastAPI dependencies and the Protocols the API layer depends on."""
 
+import uuid
 from typing import Annotated, Protocol
 
 from fastapi import Depends, Request
@@ -8,6 +9,7 @@ from structlog.contextvars import bind_contextvars
 
 from qumind.core.auth.errors import InvalidApiKey
 from qumind.core.auth.schemas import ClientApp
+from qumind.core.tenancy.schemas import NamespaceRead
 
 _bearer = HTTPBearer(auto_error=False, description="Client app API key")
 
@@ -24,6 +26,21 @@ class ReadinessCheck(Protocol):
     name: str
 
     async def check(self) -> None: ...
+
+
+class NamespaceOperations(Protocol):
+    """Satisfied by ``core.tenancy.commands.NamespaceCommands``."""
+
+    async def put(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead: ...
+
+    async def freeze(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead: ...
+
+    async def unfreeze(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead: ...
+
+
+def get_namespaces(request: Request) -> NamespaceOperations:
+    operations: NamespaceOperations = request.app.state.namespaces
+    return operations
 
 
 def get_auth(request: Request) -> ApiKeyResolver:

@@ -241,3 +241,16 @@ async def test_write_fence_blocks_concurrent_purge_flip_until_writer_ends(
     async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as late_writer:
         with pytest.raises(NamespacePurging):
             await acquire_write_fence(late_writer, ns)
+
+
+async def test_put_namespace_on_purging_key_raises_purging_not_not_found(
+    app_db: Database, apps: tuple[uuid.UUID, uuid.UUID], migrated_db: DbUrls
+) -> None:
+    app_a, _ = apps
+    async with owner_engine(migrated_db) as eng:
+        ns = await seed_namespace(eng, app_a, "going")
+        await set_namespace_status(eng, app_a, ns, "purging")
+
+    async with app_db.unit_of_work(RlsContext(client_app_id=app_a)) as s:
+        with pytest.raises(NamespacePurging):
+            await SVC.put_namespace(s, app_a, "going")

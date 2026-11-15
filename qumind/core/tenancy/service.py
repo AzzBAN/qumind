@@ -16,6 +16,8 @@ from qumind.core.tenancy.models import Namespace, NamespaceStatus
 from qumind.core.tenancy.repo import NamespaceRepo
 from qumind.core.tenancy.schemas import NamespaceRead
 
+PUT_ATTEMPTS = 2
+
 
 class NamespaceStore(Protocol):
     async def insert_if_absent(
@@ -87,6 +89,23 @@ class NamespaceService:
         """Create if absent, otherwise return the existing row unchanged (never un-freezes)."""
         await self._repo.insert_if_absent(session, client_app_id, external_key)
         return await self.get_by_external_key(session, client_app_id, external_key)
+
+    async def put_namespace(
+        self, session: AsyncSession, client_app_id: uuid.UUID, external_key: str
+    ) -> NamespaceRead:
+        """``ensure_namespace`` for the public ``PUT``: a purging key is a 409, not a 404.
+
+        The key stays reserved until the purge finishes, so it cannot be recreated halfway.
+        """
+        row = None
+        for _ in range(PUT_ATTEMPTS):
+            await self._repo.insert_if_absent(session, client_app_id, external_key)
+            row = await self._repo.get_by_external_key(session, client_app_id, external_key)
+            if row is not None:
+                break  # else a purge finished between insert and select: insert again, once
+        if row is not None and row.status is NamespaceStatus.PURGING:
+            raise NamespacePurging
+        return self._visible(row, client_app_id)
 
     async def get_by_external_key(
         self, session: AsyncSession, client_app_id: uuid.UUID, external_key: str
