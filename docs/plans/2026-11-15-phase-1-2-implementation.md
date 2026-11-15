@@ -9,9 +9,8 @@
 | Milestone | Tasks | State |
 |---|---|---|
 | M1.1 Foundation | P1-00 to P1-05 | Done. Pushed on `feat/scaffold` (PR #1, CI green). |
-| M1.2 Database and control plane | P1-06 to P1-12 | Done through P1-12 (namespace routes, OpenAPI snapshot, `qumind-api` entry point). Nothing is pushed yet. |
-| M1.2 | P1-13 (admin CLI) | Not started. |
-| M1.3 onward | P1-14 and later | Not started. |
+| M1.2 Database and control plane | P1-06 to P1-13 | **Done** (namespace routes, OpenAPI snapshot, `qumind-api` entry point, admin CLI). Commits after `00919a0` are not pushed yet. |
+| M1.3 onward | P1-14 and later | Not started. Next: M1.3 (model gateway, fakes, metering). |
 
 Verified at P1-11: GATE green (144 unit tests); integration 68 passed; combined coverage 94%. The real DB, Redis, and model-server readiness probes in `qumind/api/health.py` have no tests against live services yet.
 
@@ -22,6 +21,9 @@ Decisions recorded while building M1.2:
 
 - External keys (namespace now; collection and document later) share one constrained type, `qumind/api/v1/keys.py`: `^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$`, case-sensitive. Owner chose this on 2026-11-16.
 - `PUT /v1/namespaces/{ns}` always returns 200 with no body. A purging namespace is `404` on freeze and unfreeze, and `409 namespace_purging` on `PUT`.
+
+- Admin CLI: `set-webhook` generates and prints a new signing secret each run (re-running rotates it); client apps are referenced by UUID only. The webhook URL check only requires http(s) and a host, so it accepts localhost and private addresses. The webhook sender (M1.7) must re-validate and resolve the URL at send time (SSRF and DNS-rebinding guard), and production should require https.
+- Verified at P1-13: 173 unit tests, 97 integration tests, 94.7% combined coverage.
 
 Architect suggestions deferred (not blocking):
 - S2: `ensure_namespace` is unused and returns 404 for a purging key; remove it or align it with `put_namespace` before the admin CLI uses it.
