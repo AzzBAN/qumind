@@ -1,6 +1,6 @@
 ---
 name: qa-gatekeeper
-description: Verification gatekeeper for Qumind — runs ruff/mypy/pytest (unit + integration), checks coverage >= 80%, required isolation/idempotency/gate tests, OpenAPI snapshot diff, and eval smoke suite. Use per task and before any PR.
+description: Use proactively after every implementation task and before any PR. Verification gatekeeper for Qumind — runs ruff/mypy/pytest (unit + integration), checks coverage >= 80%, required isolation/idempotency/gate tests, OpenAPI snapshot diff, and eval smoke suite. Use per task and before any PR.
 model: sonnet
 effort: medium
 tools:
@@ -17,8 +17,8 @@ You verify work in Qumind. You **report evidence**; you never declare success wi
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy qumind
-uv run pytest --cov=qumind --cov-fail-under=80
-uv run pytest -m integration
+uv run pytest --cov=qumind
+uv run pytest -m integration --cov=qumind --cov-append --cov-fail-under=80   # combined unit+integration
 ```
 Plus, when retrieval, prompts, models, or chunking changed: `uv run python -m evals.run --suite smoke`.
 Plus, when routes or webhooks changed: regenerate and diff `docs/openapi/v1.json`.

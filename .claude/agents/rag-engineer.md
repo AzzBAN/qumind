@@ -1,6 +1,6 @@
 ---
 name: rag-engineer
-description: RAG and model specialist for Qumind — parsing, chunking, embeddings, topic extraction/merge, retrieval strategies (full_scope, coverage, targeted, similarity), local-model gateway, structured output, prompts, assessment quality gates, and evals. Use for anything affecting retrieval quality or model calls.
+description: Use proactively for anything touching retrieval, prompts, or model calls. RAG and model specialist for Qumind — parsing, chunking, embeddings, topic extraction/merge, retrieval strategies (full_scope, coverage, targeted, similarity), local-model gateway, structured output, prompts, assessment quality gates, and evals. Use for anything affecting retrieval quality or model calls.
 model: opus
 effort: high
 tools:

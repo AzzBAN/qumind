@@ -1,0 +1,84 @@
+# Local dev stack. Default: postgres (pgvector) + redis.
+#   docker compose up -d                              # postgres + redis
+#   docker compose --profile dev-models up -d         # + ollama (CPU/dev models)
+#   docker compose --profile gpu up -d                # + vllm (GPU hosts)
+# Model weights live in named volumes; never baked into images or committed.
+# Credentials below are dev-only defaults; override via env or an uncommitted .env.
+
+name: qumind
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_USER: ${QUMIND_PG_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${QUMIND_PG_SUPERUSER_PASSWORD:-qumind_dev_superuser}
+      POSTGRES_DB: ${QUMIND_PG_DB:-qumind}
+      QUMIND_DB_OWNER_PASSWORD: ${QUMIND_DB_OWNER_PASSWORD:-qumind_dev_owner}
+      QUMIND_DB_APP_PASSWORD: ${QUMIND_DB_APP_PASSWORD:-qumind_dev_app}
+    ports:
+      - "127.0.0.1:${QUMIND_PG_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs only on first init of an empty data volume (*.sql files, alphabetical).
+      - ./deploy/sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${QUMIND_REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  ollama:
+    profiles: ["dev-models"]
+    image: ollama/ollama:0.40.16
+    ports:
+      - "127.0.0.1:${QUMIND_OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
+
+  vllm:
+    profiles: ["gpu"]
+    image: vllm/vllm-openai:v0.32.0
+    # Model is config, not code: set QUMIND_VLLM_MODEL (must be non-empty when the gpu profile is used; vllm fails fast otherwise).
+    command:
+      - "--model"
+      - "${QUMIND_VLLM_MODEL:-}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8000"
+    ports:
+      - "127.0.0.1:${QUMIND_VLLM_PORT:-8000}:8000"
+    volumes:
+      - vllm_models:/root/.cache/huggingface
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  ollama_models:
+  vllm_models:

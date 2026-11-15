@@ -1,6 +1,6 @@
 ---
 name: python-coder
-description: Implementation specialist for Qumind in Python 3.12 — core services and repos, pipeline wiring, FastAPI routers, workers, CLI harness. Use for well-specified implementation tasks with a clear verification command.
+description: Use proactively for all Qumind Python implementation. Implementation specialist for Qumind in Python 3.12 — core services and repos, pipeline wiring, FastAPI routers, workers, CLI harness. Use for well-specified implementation tasks with a clear verification command.
 model: sonnet
 effort: medium
 tools:
