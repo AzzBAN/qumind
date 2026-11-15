@@ -17,8 +17,8 @@ You verify work in Qumind. You **report evidence**; you never declare success wi
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy qumind
-uv run pytest --cov=qumind --cov-fail-under=80
-uv run pytest -m integration
+uv run pytest --cov=qumind
+uv run pytest -m integration --cov=qumind --cov-append --cov-fail-under=80   # combined unit+integration
 ```
 Plus, when retrieval, prompts, models, or chunking changed: `uv run python -m evals.run --suite smoke`.
 Plus, when routes or webhooks changed: regenerate and diff `docs/openapi/v1.json`.
