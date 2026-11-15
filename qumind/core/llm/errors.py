@@ -67,3 +67,62 @@ class StructuredOutputError(QumindError):
         super().__init__(data={"role": role.value, "attempts": attempts})
         self.role = role
         self.attempts = attempts
+
+
+class PromptError(QumindError):
+    """A prompt file or render failed. Always an engine fault (shipped files, caller bug),
+    never client input, so it maps to a 500. ``data`` holds names and fixed reason codes
+    only: never template text, variable values, or source text.
+    """
+
+    code: ClassVar[str] = "prompt_error"
+    default_message: ClassVar[str] = "A prompt could not be prepared"
+
+
+class PromptNotFound(PromptError):  # noqa: N818  # parallels ModelUnavailable
+    code: ClassVar[str] = "prompt_not_found"
+
+    def __init__(self, name: str, version: int | None = None) -> None:
+        data: dict[str, object] = {"name": name}
+        if version is not None:
+            data["version"] = version
+        super().__init__(data=data)
+
+
+class PromptFileInvalid(PromptError):  # noqa: N818  # parallels ModelUnavailable
+    """A prompt file is misnamed, lacks a valid front-matter ``version``, or won't compile."""
+
+    code: ClassVar[str] = "prompt_file_invalid"
+
+    def __init__(self, file: str, *, reason: str) -> None:
+        super().__init__(data={"file": file, "reason": reason})
+        self.reason = reason
+
+
+class PromptVariableMissing(PromptError):  # noqa: N818  # parallels ModelUnavailable
+    code: ClassVar[str] = "prompt_variable_missing"
+
+    def __init__(self, name: str, version: int, *, missing: list[str]) -> None:
+        super().__init__(data={"name": name, "version": version, "missing": missing})
+
+
+class PromptRenderError(PromptError):
+    """Rendering failed for another reason: unexpected or reserved variables, a sandbox
+    violation, or a template that dropped, duplicated, or altered the source blocks.
+    """
+
+    code: ClassVar[str] = "prompt_render_failed"
+
+    def __init__(self, name: str, version: int, *, reason: str) -> None:
+        super().__init__(data={"name": name, "version": version, "reason": reason})
+        self.reason = reason
+
+
+class SourceBlockInvalid(PromptError):  # noqa: N818  # parallels ModelUnavailable
+    """Source blocks can't be built: no sources, or an invalid or duplicate source id."""
+
+    code: ClassVar[str] = "source_block_invalid"
+
+    def __init__(self, *, reason: str) -> None:
+        super().__init__(data={"reason": reason})
+        self.reason = reason

@@ -18,8 +18,10 @@
 Logs carry error types and counts only: never prompts, source text, model output, or error
 locations (a location can contain a key name the model invented).
 
-The two instruction templates below are core prompts kept as constants until the
-file-based prompt loader (P1-19) lands; changing them requires an eval run.
+The instruction constants below stay in code rather than in ``prompts.PromptLibrary`` files:
+they are fragments appended to a caller's conversation (a system-message suffix and a
+repair turn), carry no source text, and must not repeat the source-safety preamble that
+every library render adds. Changing them still requires an eval run.
 """
 
 import json
