@@ -1,6 +1,6 @@
 # Qumind Phase 1 + Phase 2 Implementation Plan
 
-> Status: **Draft for owner review.** No code exists yet. 2026-11-15: owner approved §4 A1–A14 and the §3 defaults for O4, O5, O6, O7, O10, O11 (written into the spec by P1-00 as D10–D15). 2026-11-15 follow-up: owner decided the P1-00 open items, written into the spec as D16–D20 (re-index on `PUT`, purge vs in-flight jobs, file deletion on document and collection delete, input-limit status codes, `usage_event` ledger); the affected tasks below are updated. O1, O2, O3, O8, O9 remain open, plus replaced-file retention (spec §9.5).
+> Status: **Draft for owner review.** No code exists yet. 2026-11-15: owner approved §4 A1–A14 and the §3 defaults for O4, O5, O6, O7, O10, O11 (written into the spec by P1-00 as D10–D15). 2026-11-15 follow-up: owner decided the P1-00 open items, written into the spec as D16–D20 (re-index on `PUT`, purge vs in-flight jobs, file deletion on document and collection delete, input-limit status codes, `usage_event` ledger); the affected tasks below are updated. 2026-11-15 second follow-up: owner confirmed the architect's reading of D16–D20 as written in the spec, and approved D21 (replaced files kept; spec §9.5 closed), D22 (`usage_event.collection_key` snapshot), and D23 (`max_question_count` lives in assessment pipeline config, not core config). O1, O2, O3, O8, O9 remain open.
 > Source of truth: `docs/specs/2026-11-15-qumind-engine-design.md` (the spec). Rules: `CLAUDE.md`, `.claude/rules/**`.
 > Author: `qumind-architect`. Date: 2026-11-15.
 
@@ -101,7 +101,7 @@
 | **O2** | Quality thresholds for "use without human review" (answer-key correctness, grounding-gate recall on bad keys, max duplicate rate, Indonesian parity). | Phase 2b exit. | The spec names metrics but no targets. Suggested starting point: ≥ 98% answer-key correctness on surviving questions, ≥ 95% grounding-gate recall on seeded bad keys, ≤ 2% duplicates, with Indonesian within 2 points of English. |
 | **O3** | PDF library licence: accept AGPL PyMuPDF, buy its commercial licence, or use pypdfium2 (recommended). | P1-23. | |
 | **O4** (approved 2026-11-15, plan default) | Freeze semantics: do already-queued or running jobs finish or fail when a namespace is frozen? Is ingestion allowed on a frozen namespace? | P1-09, P1-40. | Default if not decided: accepted jobs run to completion, new jobs get `409`, ingestion stays allowed. |
-| **O5** (approved 2026-11-15, plan default) | Data retention: how long to keep job `input`/`output` (generated questions), `usage_event`, `webhook_delivery`, and original files after indexing. | P1-38, P1-44. | Plan default: keep until namespace purge. No TTL job in Phase 1. Clarified by D18: files are deleted with their document or collection; usage rows survive (D20). |
+| **O5** (approved 2026-11-15, plan default) | Data retention: how long to keep job `input`/`output` (generated questions), `usage_event`, `webhook_delivery`, and original files after indexing. | P1-38, P1-44. | Plan default: keep until namespace purge. No TTL job in Phase 1. Clarified by D18: files are deleted with their document or collection; usage rows survive (D20). Replaced files are kept the same way (D21). |
 | **O6** (approved 2026-11-15, plan default) | Whether reported job `usage` includes failed attempts. | P1-17, P1-43. | Recommendation: report all attempts (true cost) with a per-attempt breakdown. This is metering, not billing. |
 | **O7** (approved 2026-11-15, plan default) | Internal cost rates per model, and the currency. | Nothing at build time (rates are config). | |
 | **O8** | Who writes and clears the Indonesian golden set, and who does the human audit sample for answer-key correctness. | P2-10, P2-11. | Generated questions can't be scored automatically against fixed labels; see G11. |
@@ -158,7 +158,7 @@ Tests first: `test_core_never_imports_adapters_or_pipelines`, `test_pipelines_ne
 Verify: GATE.
 
 **P1-03: Config, errors, logging.** `python-coder`. Depends on: P1-01.
-Files: `qumind/core/config.py` (pydantic-settings, prefix `QUMIND_`, nested delimiter `__`; `env`, DB URLs (app and admin), Redis URL, per-role `{base_url, model, max_concurrency, timeout_s, structured_output}`, embedding dimensions, limits, rates, peppers and keys as `SecretStr`), `qumind/core/errors.py` (`QumindError` with a stable `code`, plus subclasses), `qumind/core/observability.py` (structlog JSON, contextvar binding), `.env.example`.
+Files: `qumind/core/config.py` (pydantic-settings, prefix `QUMIND_`, nested delimiter `__`; `env`, DB URLs (app and admin), Redis URL, per-role `{base_url, model, max_concurrency, timeout_s, structured_output}`, embedding dimensions, generic limits (body, document, and file size; chunks per document), rates, the per-attempt job timeout `QUMIND_JOB_TIMEOUT_S`, peppers and keys as `SecretStr`; no pipeline-specific settings such as `max_question_count`, which belong to the pipeline per D23 and P2-01; core config exposes a shared settings base so pipelines keep the `QUMIND_` prefix), `qumind/core/errors.py` (`QumindError` with a stable `code`, plus subclasses), `qumind/core/observability.py` (structlog JSON, contextvar binding), `.env.example`.
 Tests first: `test_settings_load_roles_from_env`, `test_settings_have_no_default_model_names`, `test_settings_reject_non_local_scheme_when_production` (optional guard: warn on known hosted hosts), `test_error_codes_are_unique_snake_case`, `test_logger_binds_request_and_job_ids`.
 Verify: GATE.
 
@@ -232,17 +232,17 @@ Verify: GATE.
 **P1-17: Migration 0003: usage_event.** `db-migration-specialist`. Depends on: P1-08.
 Files: `migrations/versions/<date>_0003_create_usage_event.py`, `qumind/core/metering/models.py`. Schema per D20 (spec §6.3):
 - `source text NOT NULL` with `CHECK (source IN ('job', 'indexing'))`, mapped to a `StrEnum` in the model.
-- A source-based CHECK: `job` ⇒ `job_id` and `job_attempt` NOT NULL, `document_id` and `document_key` NULL; `indexing` ⇒ `document_id` and `document_key` NOT NULL, `job_id` and `job_attempt` NULL.
-- `document_id uuid` with **no foreign key** (ledger semantics). `document_key text` is a snapshot of the external key.
+- A source-based CHECK: `job` ⇒ `job_id` and `job_attempt` NOT NULL, `document_id`, `document_key`, and `collection_key` NULL; `indexing` ⇒ `document_id`, `document_key`, and `collection_key` NOT NULL, `job_id` and `job_attempt` NULL (D20, D22).
+- `document_id uuid` with **no foreign key** (ledger semantics). `document_key text` and `collection_key text` are snapshots of the document's and its collection's external keys (D22).
 - `job_id` gets its foreign key to `job` in **0007** (the `job` table doesn't exist yet at 0003); `namespace_id` gets a foreign key, plus RLS.
 - `bigint cost_micros`, `currency`, indexes on `(namespace_id, job_id)` and `(namespace_id, document_id)`.
 
-Tests first: up/down/up, `test_usage_event_rls_isolation`, `test_cost_column_is_bigint`, `test_check_rejects_job_row_with_document_id`, `test_check_rejects_indexing_row_without_document_key`, `test_document_id_has_no_foreign_key`.
+Tests first: up/down/up, `test_usage_event_rls_isolation`, `test_cost_column_is_bigint`, `test_check_rejects_job_row_with_document_id`, `test_check_rejects_indexing_row_without_document_key`, `test_check_rejects_indexing_row_without_collection_key`, `test_check_rejects_job_row_with_collection_key`, `test_document_id_has_no_foreign_key`.
 Verify: GATE+I.
 
 **P1-18: core/metering service.** `python-coder`. Depends on: P1-16, P1-17.
-Files: `qumind/core/metering/{schemas.py,repo.py,service.py,cost.py}`. Integer cost math (rate in micros per 1M tokens, rounded half up, no floats). Implements `UsageRecorder` bound to a typed source: `JobUsage(namespace_id, job_id, job_attempt)` or `IndexingUsage(namespace_id, document_id, document_key)` (D20), so a row can't be built with the wrong combination. Writes go through the write fence (P1-10). Provides `summarize_job(namespace_id, job_id)` (O6 default).
-Tests first: `test_cost_is_integer_and_rounds_half_up`, `test_unknown_model_rate_records_zero_cost_with_warning`, `test_summarize_job_totals_by_role`, `test_indexing_usage_records_source_and_document_key`, plus isolation read, update, and delete.
+Files: `qumind/core/metering/{schemas.py,repo.py,service.py,cost.py}`. Integer cost math (rate in micros per 1M tokens, rounded half up, no floats). Implements `UsageRecorder` bound to a typed source: `JobUsage(namespace_id, job_id, job_attempt)` or `IndexingUsage(namespace_id, document_id, document_key, collection_key)` (D20, D22), so a row can't be built with the wrong combination. Writes go through the write fence (P1-10). Provides `summarize_job(namespace_id, job_id)` (O6 default).
+Tests first: `test_cost_is_integer_and_rounds_half_up`, `test_unknown_model_rate_records_zero_cost_with_warning`, `test_summarize_job_totals_by_role`, `test_indexing_usage_records_source_document_key_and_collection_key`, plus isolation read, update, and delete.
 Verify: GATE+I.
 
 **P1-19: Prompt loader and source blocks.** `rag-engineer`. Depends on: P1-15.
@@ -258,7 +258,7 @@ Tests first: up/down/up, RLS isolation per table (including `storage_deletion`).
 Verify: GATE+I.
 
 **P1-21: core/documents: collections and document upsert semantics.** `python-coder`. Depends on: P1-20.
-Files: `qumind/core/documents/{schemas.py,repo.py,service.py,errors.py,hashing.py}`. `PathSegment{key,title,sort_order}`. Upsert returns an outcome (A9 plus `reindex_queued`, D16), with the spec §6.4 rule 6 precedence. Stale `source_updated_at` is ignored. A metadata-only change doesn't re-index, unless the document is `failed` or `content_hash != indexed_content_hash`; then it re-queues, sets `pending`, and clears `index_error`. Size limits are enforced (`413`, D19). Writes go through the write fence (P1-10). Document and collection deletes are hard deletes, and in the same transaction they write one `storage_deletion` row for the document or collection storage prefix (D18, B10). Usage rows are never touched.
+Files: `qumind/core/documents/{schemas.py,repo.py,service.py,errors.py,hashing.py}`. `PathSegment{key,title,sort_order}`. Upsert returns an outcome (A9 plus `reindex_queued`, D16), with the spec §6.4 rule 6 precedence. Stale `source_updated_at` is ignored. A metadata-only change doesn't re-index, unless the document is `failed` or `content_hash != indexed_content_hash`; then it re-queues, sets `pending`, and clears `index_error`. Size limits are enforced (`413`, D19). Writes go through the write fence (P1-10). Document and collection deletes are hard deletes, and in the same transaction they write exactly one `storage_deletion` row for the deleted document's or collection's storage prefix (D18, B10). Usage rows are never touched.
 Tests first: `test_unchanged_content_hash_on_indexed_document_is_noop`, `test_metadata_change_does_not_request_reindex`, `test_same_content_on_failed_document_returns_reindex_queued`, `test_same_content_while_hash_differs_from_indexed_returns_reindex_queued`, `test_outcome_precedence`, `test_stale_put_on_failed_document_is_ignored`, `test_older_source_updated_at_is_ignored`, `test_oversized_document_rejected_with_413`, `test_delete_collection_hard_deletes_documents`, `test_delete_writes_storage_deletion_in_same_transaction`, `test_delete_keeps_usage_events`, plus isolation read, update, and delete (including the `storage_deletion` repo).
 Verify: GATE+I.
 
@@ -292,7 +292,7 @@ Files: `qumind/core/ingestion/service.py`: `index_document(namespace_id, documen
 - Runs for one document are serialized (a transaction-scoped advisory lock keyed on `document_id`). A task is a no-op if `expected_hash` is already the `indexed_content_hash` or is no longer the `content_hash`. This makes D16 re-queues safe to repeat.
 - Failures go to `failed` with `index_error` (`too_many_chunks` per D19), and the run deletes the chunks it wrote.
 - Writes go through the write fence (P1-10), so a purge stops indexing.
-- Usage is metered with `IndexingUsage(document_id, document_key)` (D20).
+- Usage is metered with `IndexingUsage(document_id, document_key, collection_key)` (D20, D22).
 
 Tests first (integration): `test_unchanged_content_hash_makes_zero_embed_calls`, `test_previous_version_served_until_swap`, `test_stale_index_task_is_noop`, `test_duplicate_task_for_indexed_hash_is_noop`, `test_concurrent_runs_for_same_document_do_not_duplicate_chunks`, `test_parse_failure_marks_document_failed`, `test_too_many_chunks_marks_failed_without_truncation`, `test_failed_run_leaves_no_partial_chunks`, `test_reindex_after_failure_succeeds`, `test_indexing_aborts_when_namespace_purging`.
 Verify: GATE+I.
@@ -304,8 +304,8 @@ Tests first: `test_put_document_enqueues_index_once`, `test_put_unchanged_docume
 Verify: GATE+I and snapshot check.
 
 **P1-29: File upload.** `python-coder`. Depends on: P1-22, P1-28.
-Files: `qumind/api/v1/files.py` (multipart), service methods in `core/documents` (A10), mime allow-list, and the D18 cleanup step `delete_stored_files(namespace_id, storage_deletion_id)` in `core/documents/service.py`. The cleanup step deletes the prefix, then deletes the outbox row. It is idempotent, and on failure it bumps `attempts` and `next_attempt_at`. File writes hold the write fence across the file write and the row insert. Replacing a file follows spec §9.5 once the owner decides; until then the previous file is kept.
-Tests first: `test_upload_pdf_stores_file_and_enqueues_index`, `test_upload_over_limit_returns_413`, `test_unsupported_type_returns_415`, `test_malformed_multipart_returns_400`, `test_delete_document_removes_stored_files`, `test_delete_collection_removes_stored_files`, `test_file_cleanup_is_idempotent`, `test_file_cleanup_failure_keeps_outbox_row_for_retry`.
+Files: `qumind/api/v1/files.py` (multipart), service methods in `core/documents` (A10), mime allow-list, and the D18 cleanup step `delete_stored_files(namespace_id, storage_deletion_id)` in `core/documents/service.py`. The cleanup step deletes the prefix, then deletes the outbox row. It is idempotent, and on failure it bumps `attempts` and `next_attempt_at`. File writes hold the write fence across the file write and the row insert. Replacing the content source (a new file, or inline `content` replacing a file) keeps the previous original file and its `document_file` row, marked as no longer current (D21). Only a document or collection delete (through its prefix) or a purge removes it.
+Tests first: `test_upload_pdf_stores_file_and_enqueues_index`, `test_upload_over_limit_returns_413`, `test_unsupported_type_returns_415`, `test_malformed_multipart_returns_400`, `test_delete_document_removes_stored_files`, `test_delete_collection_removes_stored_files`, `test_file_cleanup_is_idempotent`, `test_file_cleanup_failure_keeps_outbox_row_for_retry`, `test_replacing_file_keeps_previous_original`, `test_delete_document_removes_replaced_files_too`.
 Verify: GATE+I and snapshot check.
 
 **P1-30: HTTPS file fetch (SSRF-safe).** `python-coder`. Depends on: P1-29.
@@ -443,8 +443,8 @@ Verify: GATE+I, combined coverage, EVAL, the `qa-gatekeeper` checklist, the voca
 P2-01 to P2-07 can start once **M1.3 and M1.6** are done. They don't need webhooks. P2-08 and later need M1.7.
 
 **P2-01: Assessment schemas.** `rag-engineer`. Depends on: P1-39.
-Files: `qumind/pipelines/assessment/{__init__.py,schemas.py}`. Input with limits (A11); output as a discriminated union per `question_type` with the answer-key shapes from spec §6.8; `shortfall`; `prompt_version`; `usage`.
-Tests first: `test_multiple_choice_requires_exactly_one_correct_choice`, `test_options_between_2_and_6`, `test_fill_in_the_blank_requires_single_blank_marker`, `test_question_count_over_max_rejected`, `test_output_requires_topic_and_source_ids`.
+Files: `qumind/pipelines/assessment/{__init__.py,config.py,schemas.py}`. `config.py` holds `AssessmentSettings` (on the core settings base, env prefix `QUMIND_ASSESSMENT_`) with `max_question_count` (default 50, D23) and the other assessment-only tunables (dedup threshold, minimum survivor share, regeneration rounds). Input with limits (A11), where `question_count` above `max_question_count` fails input validation (`422 invalid_job_input`); output as a discriminated union per `question_type` with the answer-key shapes from spec §6.8; `shortfall`; `prompt_version`; `usage`.
+Tests first: `test_multiple_choice_requires_exactly_one_correct_choice`, `test_options_between_2_and_6`, `test_fill_in_the_blank_requires_single_blank_marker`, `test_question_count_over_max_rejected`, `test_max_question_count_defaults_to_50_and_reads_assessment_env`, `test_output_requires_topic_and_source_ids`.
 Verify: GATE.
 
 **P2-02: Assessment retrieval planning.** `rag-engineer`. Depends on: P2-01, P1-36, P1-37.
@@ -551,6 +551,6 @@ Rough size: Phase 1 is about 51 tasks, or 35 to 45 engineer-days. Phase 2 is abo
 - `similarity` retrieval, hybrid full-text search, the `reranker` role implementation, and the `doc_qa`, `summarize`, and `extract` pipelines (spec §8.3). The `reranker` role exists in the config enum only.
 - Essay or open-ended questions and AI grading; storing end-user data; billing or invoicing; an admin UI; self-serve signup (spec §2 non-goals).
 - Image or OCR extraction from PDFs; Docling; S3-compatible storage; background re-embedding for a model change. The design allows for each, but none is built.
-- Indexing webhooks (clients poll `GET .../status`). Data-retention TTL jobs (pending O5).
+- Indexing webhooks (clients poll `GET .../status`). Data-retention TTL jobs (none in Phase 1 per O5/D11).
 - Any client integration or client-specific mapping (client repos only).
 - Production deployment topology and scaling (spec §10, later).

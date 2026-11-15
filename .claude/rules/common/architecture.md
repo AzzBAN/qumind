@@ -29,7 +29,7 @@ See the `CLAUDE.md` vocabulary table. A reviewer must reject any core change tha
 
 ## Configuration
 
-- All runtime configuration comes from `core/config.py` (pydantic-settings, env prefix `QUMIND_`).
+- All runtime configuration comes from pydantic-settings with env prefix `QUMIND_`: `core/config.py` for the engine, and a pipeline-owned settings class (subclassing the shared base in core, e.g. `QUMIND_ASSESSMENT_*`) for pipeline-only settings (spec D23).
 - Model role → server URL + model name is configuration, never code.
 
 ## Async

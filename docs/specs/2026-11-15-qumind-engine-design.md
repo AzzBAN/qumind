@@ -1,6 +1,6 @@
 # Qumind Engine — Design Specification
 
-> Status: **Draft v1 (unreleased)**, architecture planning only; nothing built yet. Amendments A1–A14 and owner decisions D10–D20 applied 2026-11-15 (see *Amendments applied* at the end).
+> Status: **Draft v1 (unreleased)**, architecture planning only; nothing built yet. Amendments A1–A14 and owner decisions D10–D23 applied 2026-11-15 (see *Amendments applied* at the end).
 > Scope: the **Qumind** engine only. How a specific product integrates with Qumind is documented in that product's own repository.
 
 ---
@@ -66,6 +66,9 @@ The first pipeline is **`assessment`**: generating grounded practice questions f
 | D18 | **Document and collection deletes remove stored files:** after the DB delete commits, an idempotent, outbox-backed worker step deletes the files. Usage rows survive (§6.4, §6.13) | Owner (2026-11-15, P1-00 follow-up c) |
 | D19 | **Input-limit status codes:** `413` for oversized request bodies and documents, `422` (`invalid_job_input` on jobs) for value-level limit violations, `400` for malformed requests. Never truncate (§6.4, §6.12) | Owner (2026-11-15, P1-00 follow-up d) |
 | D20 | **`usage_event` is a ledger:** `document_id` has no foreign key; a `source` column (`job` \| `indexing`) drives the CHECK; indexing rows keep a `document_key` snapshot; `job_id` and `namespace_id` keep their foreign keys (§6.3) | Owner (2026-11-15, P1-00 follow-up e) |
+| D21 | **Replaced files are kept:** when a new file replaces a document's content source, the previous original file is not deleted. Like every original (D11), it is kept until namespace purge, and it is removed earlier only if its document or collection is deleted (D18) (§6.4, §6.13) | Owner (2026-11-15, was open item §9.5) |
+| D22 | **`usage_event` indexing rows also snapshot `collection_key`**, alongside `document_key`; the CHECK requires both for `source = indexing` (§6.3) | Owner (2026-11-15, D16–D20 follow-up) |
+| D23 | **Pipeline-specific settings live in the pipeline, not in core config.** The assessment `max_question_count` (default 50) is assessment pipeline configuration, because core must not carry pipeline vocabulary (§6.8) | Owner (2026-11-15, D16–D20 follow-up) |
 
 ---
 
@@ -159,7 +162,7 @@ There is no separate `embeddings` module: the embedder is a model **role** in `c
 Tables fall into three isolation groups. Wherever RLS applies, it is the **second** line of defense: every query also filters explicitly on `namespace_id` (or `client_app_id` for `namespace`).
 
 - **Control plane: `client_app`, `api_key`.** No `namespace_id` and no RLS, because API-key resolution has to run before any namespace is known. The app's database role has `SELECT` only. Rows are written by the operator through the admin CLI, using the privileged role (D14).
-- **Namespace registry: `namespace`.** RLS on `client_app_id` = transaction-local `app.client_app_id`, so a client app can only ever see its own namespaces.
+- **Namespace registry: `namespace`.** RLS on `client_app_id` = transaction-local `app.client_app_id`, so a client app can only ever see its own namespaces. The app role has `UPDATE` on `namespace`, because the write fence's `SELECT ... FOR SHARE` requires it (§6.13).
 - **Namespaced data: every other table.** `namespace_id NOT NULL`, with RLS on `namespace_id` = transaction-local `app.namespace_id`. The policy **fails closed** when the setting is unset or empty.
 
 ```
@@ -194,11 +197,11 @@ job            (id, namespace_id, client_app_id, pipeline, idempotency_key, requ
                                                     UNIQUE (client_app_id, idempotency_key)
 webhook_delivery (id, job_id, namespace_id, attempt, status, response_code, next_attempt_at)
 usage_event    (id, namespace_id, source[job|indexing], job_id NULL, job_attempt NULL,
-                document_id NULL, document_key NULL, role, model, input_tokens, output_tokens,
-                duration_ms, cost_micros, currency, created_at)
+                document_id NULL, document_key NULL, collection_key NULL, role, model,
+                input_tokens, output_tokens, duration_ms, cost_micros, currency, created_at)
                 CHECK (source = 'job'      AND job_id, job_attempt NOT NULL
-                                           AND document_id, document_key NULL
-                    OR source = 'indexing' AND document_id, document_key NOT NULL
+                                           AND document_id, document_key, collection_key NULL
+                    OR source = 'indexing' AND document_id, document_key, collection_key NOT NULL
                                            AND job_id, job_attempt NULL)
 ```
 
@@ -207,14 +210,14 @@ Notes:
 - **Indexed version.** `document.content_hash` is the latest content received; `document.indexed_content_hash` is the version retrieval serves. Each chunk carries the `content_hash` of the version it came from, and retrieval reads only chunks whose `content_hash` equals their document's `indexed_content_hash`. Re-indexing writes the new chunks first, then swaps `indexed_content_hash` and deletes the old chunks and their topic links in one transaction. This is how §6.4 rule 2 holds. A failed indexing run sets `status = failed` and records a client-safe `index_error`.
 - **`chunk.collection_id`** is denormalized from the document so that vector search applies the namespace and collection allow-list filters on the chunk row itself, in the same statement as the distance ordering.
 - `embedding_model` on every vector row allows a later model change via background re-embedding. Queries filter by the active model.
-- **`usage_event`** is a ledger (D20): one row per model call, including failed attempts. `source` (a `StrEnum`, `job` or `indexing`) says what the call was for, and the CHECK is built on it. `job` rows set `job_id` and `job_attempt`. `indexing` rows (embedding, topic extraction) set `document_id` and `document_key`, a text snapshot of the document's external key at call time, so the row stays readable after the document is deleted.
+- **`usage_event`** is a ledger (D20): one row per model call, including failed attempts. `source` (a `StrEnum`, `job` or `indexing`) says what the call was for, and the CHECK is built on it. `job` rows set `job_id` and `job_attempt`. `indexing` rows (embedding, topic extraction) set `document_id`, plus `document_key` and `collection_key` (D22), text snapshots of the document's and its collection's external keys at call time, so the row stays readable after the document or collection is deleted.
   - `document_id` deliberately has **no foreign key**. `CASCADE` would delete history, `SET NULL` would violate the CHECK, and `RESTRICT` would block document deletes.
   - `job_id` keeps its foreign key: jobs are deleted only by purge, which deletes usage rows first. `namespace_id` keeps its foreign key and RLS.
   - Usage rows survive document and collection deletes and are removed only by namespace purge (D11). Indexing usage is recorded, but no v1 route exposes it yet.
 - `cost_micros` is an integer (millionths of a currency unit), never a float. With local models it's an **estimate**: tokens × a configured internal rate per model. The rates and the currency are configuration (D13). `duration_ms` tracks real GPU time.
 - `job.request_fingerprint` is a hash of the submitted request. It distinguishes a true retry from a conflicting reuse of an `idempotency_key` (§6.7).
 - `job.status = cancelled` is **internal**. Only purge sets it (§6.13), and it is never exposed, because the namespace already returns `404` by then and the row is deleted shortly after. Webhook and `GET job` statuses are unchanged.
-- **`storage_deletion`** is the outbox for deleting stored files after a document or collection delete (D18, §6.4 rule 10). Storage keys are built from internal IDs (`{client_app_id}/{namespace_id}/{collection_id}/{document_id}/{file_id}`), so each row holds one prefix, and re-creating a document or collection with the same external key gets a new prefix. Like every namespaced table it has `namespace_id NOT NULL`, a foreign key, and RLS. The worker finds due rows through a narrow `SECURITY DEFINER` function that returns only `(id, namespace_id)`, then processes each row in its own RLS context.
+- **`storage_deletion`** is the outbox for deleting stored files after a document or collection delete (D18, §6.4 rule 10). Storage keys are built from internal IDs (`{client_app_id}/{namespace_id}/{collection_id}/{document_id}/{file_id}`), so each deleted document or collection gets exactly one row holding its prefix, and re-creating a document or collection with the same external key gets a new prefix. Like every namespaced table it has `namespace_id NOT NULL`, a foreign key, and RLS. The worker finds due rows through a narrow `SECURITY DEFINER` function that returns only `(id, namespace_id)`, then processes each row in its own RLS context.
 - Indexes: HNSW (`vector_cosine_ops`) on `chunk.embedding` and `topic.embedding`; btree on `(namespace_id, collection_id)` and `(namespace_id, document_id)`.
 - Deletes of documents and collections are hard deletes of their rows, chunks, topic links, and file rows. Their stored files are deleted after commit through `storage_deletion` (D18). Usage events are kept. Namespace purge is a hard delete of everything, including stored files (§6.13).
 
@@ -240,9 +243,10 @@ Behavior:
 2. A changed document is re-indexed **asynchronously**. Retrieval keeps serving the previous version until the new one is indexed.
 3. Out-of-order delivery: the higher `source_updated_at` wins; stale updates are ignored.
 4. File fetch URLs must be HTTPS and are fetched once by the worker; Qumind stores the file under its own storage key.
-5. **Content source.** A document's content comes from **either** inline `content` (markdown or text) on the `PUT`, **or** exactly one attached file. Attaching a file replaces the current content source. A `PUT` that omits `content` updates only `path`, title, and metadata, and leaves the current content source as it is. A document created with no `content` and no file stays `pending` until content arrives.
+5. **Content source.** A document's content comes from **either** inline `content` (markdown or text) on the `PUT`, **or** exactly one attached file. Attaching a file replaces the current content source. The previous original file, if any, is kept and is no longer the content source (D21); the same holds when inline `content` replaces a file. A `PUT` that omits `content` updates only `path`, title, and metadata, and leaves the current content source as it is. A document created with no `content` and no file stays `pending` until content arrives.
 6. **`PUT document` response.** Always `200 {document_key, status, outcome}`, where `outcome` is one of `created`, `content_changed`, `reindex_queued`, `metadata_changed`, `unchanged`, or `stale_ignored` (a stale `source_updated_at`, rule 3).
-   - **`reindex_queued`** (D16): the submitted content is unchanged, but the document's `status` is `failed` or its `content_hash` differs from its `indexed_content_hash`. Indexing is queued again, `status` returns to `pending`, and `index_error` is cleared.
+   - **`reindex_queued`** (D16): the submitted content is unchanged, or the `PUT` omits `content` (metadata only), but the document's `status` is `failed` or its `content_hash` differs from its `indexed_content_hash`. Indexing is queued again, `status` returns to `pending`, and `index_error` is cleared.
+   - `outcome` is documented in `/v1` as an **extensible** enum: clients must tolerate values they don't know, so adding one is non-breaking.
    - When more than one outcome applies, the first in this order wins: `stale_ignored`, `created`, `content_changed`, `reindex_queued`, `metadata_changed`, `unchanged`. A path or metadata change in the same request is applied whatever the outcome, except `stale_ignored`.
    - Re-queuing is safe to repeat: indexing runs for one document are serialized, and a run for a content hash that is already indexed does nothing (§6.5).
 7. **Frozen namespaces still accept ingestion** (D10). Freeze only blocks new jobs.
@@ -341,7 +345,7 @@ Readiness is checked at **run time**, not at submission: jobs on collections wit
 `language: "auto"` writes questions in the language of the source content. Scope `collection` uses `full_scope` or `coverage` depending on size; `path_prefix` does the same within the prefix, and the prefix applies to **every** listed collection; `topics` uses `targeted` (§6.6 covers unknown topic IDs).
 
 - `difficulty` is one of `easy`, `medium`, `hard`, or `mixed`.
-- `question_count` has a configured maximum (default 50). A larger value is rejected at submission with `422 invalid_job_input`, never truncated.
+- `question_count` has a configured maximum, `max_question_count` (default 50). It is assessment pipeline configuration, not core configuration (D23). A larger value is rejected at submission with `422 invalid_job_input`, never truncated.
 
 **Output** (`questions[]`, plus `shortfall`, `prompt_version`, `usage`):
 ```json
@@ -430,14 +434,14 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
 - New work is rejected (D17). Queued jobs are set to the internal `cancelled` status and never start. Pending webhook deliveries are dropped. No webhook is sent for cancelled work.
 - Running jobs check the namespace status at step boundaries (§6.7). On `purging` they stop, are marked `cancelled`, and write no output.
 - **Write fence.** Every job write runs in a transaction whose **first** statement is `SELECT status FROM namespace WHERE id = :ns FOR SHARE`. This covers job state, output, usage events, and webhook deliveries. If the row is gone, or its status is `purging`, the transaction aborts without writing. The one write allowed while `purging` is setting a job to `cancelled`. Ingestion and indexing writes, from API requests and worker tasks, use the same fence, so no namespaced row of any kind can land during a purge.
-- **Wait.** Purge waits until no job in the namespace is `running`, bounded by each running attempt's lease (its start time plus the configured job timeout). An attempt that outlives its lease can't write anything afterwards, because the fence rejects it.
+- **Wait.** Purge waits until no job in the namespace is `running`, bounded by each running attempt's lease (its start time plus the configured per-attempt job timeout, `QUMIND_JOB_TIMEOUT_S`). An attempt that outlives its lease can't write anything afterwards, because the fence rejects it.
 - **Delete phase.** As the privileged role and with explicit `namespace_id` filters:
   1. One transaction takes `SELECT ... FOR UPDATE` on the namespace row, which waits for in-flight fenced transactions to commit and blocks new ones, then hard-deletes every namespaced row in foreign-key order. The namespace row stays, still `purging`.
   2. Every stored file under the namespace's storage prefix is deleted. This step is idempotent and retried.
   3. The namespace row is deleted, and the external key is free again.
   A crash at any point resumes from the namespace row, which is still `purging`. Other namespaces are untouched.
 
-**Retention** (D11). Job `input` and `output` (including generated content), usage events, and webhook deliveries are kept until namespace purge. Usage events also survive document and collection deletes (D20). Original files are not discarded after indexing. They are kept until their document or collection is deleted (D18, §6.4 rule 10) or the namespace is purged. Phase 1 has no time-based expiry (TTL) job.
+**Retention** (D11). Job `input` and `output` (including generated content), usage events, and webhook deliveries are kept until namespace purge. Usage events also survive document and collection deletes (D20). Original files are not discarded after indexing, and a file replaced as a document's content source is not discarded either (D21). They are kept until their document or collection is deleted (D18, §6.4 rule 10) or the namespace is purged. Phase 1 has no time-based expiry (TTL) job.
 
 ---
 
@@ -477,7 +481,6 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
 2. **Quality thresholds** for using output without human review: answer-key correctness, grounding-gate recall, duplicate rate, and Indonesian parity (plan O2).
 3. **PDF library licence:** AGPL PyMuPDF, a commercial PyMuPDF licence, or a permissive alternative (plan O3). The stack line in §6.1 and the parse step in §6.5 name PyMuPDF/Docling only until this is decided.
 4. **Golden-set ownership:** who writes and clears the Indonesian golden set, and who does the human audit sample (plan O8).
-5. **Replaced files:** when a new file replaces a document's content source (§6.4 rule 5), is the previous original file deleted (as for a document delete, D18) or kept until purge (D11)? Not yet decided.
 
 ## 10. Left to the Builder
 
@@ -489,7 +492,7 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
 
 ## Amendments applied 2026-11-15
 
-Owner-approved amendments from `docs/plans/2026-11-15-phase-1-2-implementation.md` §4, plus the owner's P1-00 follow-up decisions D16–D20, written into the sections above. All of them change the unreleased v1 draft, so none is breaking.
+Owner-approved amendments from `docs/plans/2026-11-15-phase-1-2-implementation.md` §4, plus the owner's P1-00 follow-up decisions D16–D20 and their follow-up D21–D23, written into the sections above. All of them change the unreleased v1 draft, so none is breaking.
 
 | # | Change | Sections |
 |---|---|---|
@@ -512,8 +515,11 @@ Owner-approved amendments from `docs/plans/2026-11-15-phase-1-2-implementation.m
 | D18 | Document and collection deletes remove stored files through the `storage_deletion` outbox; ID-based storage key layout; D11 file retention clarified | §3, §6.3, §6.4, §6.13, §7, §9 |
 | D19 | Input-limit status mapping: `413` oversized, `422` value limits, `400` malformed; chunk limit fails indexing with `too_many_chunks` | §3, §6.4, §6.5, §6.12, §7 |
 | D20 | `usage_event.source` (`job` \| `indexing`) drives the CHECK; `document_key` snapshot; `document_id` without a foreign key | §3, §6.3, §6.13 |
+| D21 | Replaced files are kept (until document or collection delete, or purge); open item §9.5 closed | §3, §6.4, §6.13, §9 |
+| D22 | `usage_event.collection_key` snapshot on indexing rows; CHECK requires it for `source = indexing` | §3, §6.3 |
+| D23 | `max_question_count` (default 50) is assessment pipeline configuration, not core configuration | §3, §6.8 |
 
-Owner decisions recorded the same day as D10–D15 (§3): plan O4 (freeze), O5 (retention), O6 (usage reporting), O7 (rates are config), O10 (CLI-only provisioning), O11 (async purge). D16–D20 are the owner's answers to the open items raised during P1-00. Plan O1, O2, O3, O8, O9 remain open, along with replaced-file retention (§9).
+Owner decisions recorded the same day as D10–D15 (§3): plan O4 (freeze), O5 (retention), O6 (usage reporting), O7 (rates are config), O10 (CLI-only provisioning), O11 (async purge). D16–D20 are the owner's answers to the open items raised during P1-00. On 2026-11-15 the owner also confirmed the architect's reading of D16–D20 as written above: the outcome precedence order; a metadata-only `PUT` on a failed document re-queues it; `reindex_queued` resets `status` to `pending` and clears `index_error`; `outcome` is an extensible enum; the `FOR SHARE` write fence covers ingestion and indexing writes from the API and the worker; setting `cancelled` is the only write allowed while `purging`; the lease is the attempt's start plus `QUMIND_JOB_TIMEOUT_S`; the purge delete order; the app role's `UPDATE` on `namespace`; one outbox row per deleted document or collection, with `collection_id` in the storage key layout; the `400`/`422` split overriding FastAPI's default; `too_many_chunks`; and the CHECK also requiring `job_attempt` and `document_key`. D21 closes the replaced-file open item, D22 adds `collection_key`, and D23 keeps assessment settings out of core config. Plan O1, O2, O3, O8, O9 remain open.
 
 How D16–D20 would be classified after v1 is released:
 - **D16:** a new value in a response enum. To keep this kind of change non-breaking, `/v1` documents `outcome` as an extensible enum that clients must tolerate.
@@ -521,3 +527,6 @@ How D16–D20 would be classified after v1 is released:
 - **D18:** semantics, defined now.
 - **D19:** error-contract semantics, defined now. It aligns the rules with §6.4 and §6.8, which already used `413` and `422`.
 - **D20:** internal. It is an additive usage-event schema change, and no route exposes the table.
+- **D21:** internal. Storage retention only; no route or payload changes.
+- **D22:** internal, like D20.
+- **D23:** internal. Only where the setting lives changes; the `422 invalid_job_input` behaviour and the default of 50 are unchanged.
