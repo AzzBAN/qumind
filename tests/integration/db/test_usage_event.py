@@ -1,4 +1,5 @@
 import asyncio
+import re
 import uuid
 from typing import Any
 
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
+from qumind.core.usage_types import AttemptOutcome
 from tests.integration.conftest import DbUrls, downgrade_base, upgrade_head
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
 
@@ -17,8 +19,10 @@ pytestmark = pytest.mark.integration
 INSERT = text(
     "INSERT INTO usage_event (namespace_id, source, job_id, job_attempt, document_id, "
     "document_key, collection_key, role, model, input_tokens, output_tokens, duration_ms, "
-    "cost_micros, currency) VALUES (:ns, :source, :job_id, :job_attempt, :document_id, "
-    ":document_key, :collection_key, 'generator', 'm', 1, 2, 3, 4, 'USD')"
+    "cost_micros, currency, outcome, has_server_usage, estimated_input_tokens) "
+    "VALUES (:ns, :source, :job_id, :job_attempt, :document_id, "
+    ":document_key, :collection_key, 'generator', 'm', 1, 2, 3, 4, 'USD', "
+    ":outcome, :has_server_usage, :estimated_input_tokens)"
 )
 
 
@@ -31,6 +35,9 @@ def _job_row(ns: uuid.UUID, **over: Any) -> dict[str, Any]:
         "document_id": None,
         "document_key": None,
         "collection_key": None,
+        "outcome": "succeeded",
+        "has_server_usage": True,
+        "estimated_input_tokens": None,
     }
     return row | over
 
@@ -44,6 +51,9 @@ def _indexing_row(ns: uuid.UUID, **over: Any) -> dict[str, Any]:
         "document_id": uuid.uuid4(),
         "document_key": "doc",
         "collection_key": "col",
+        "outcome": "succeeded",
+        "has_server_usage": True,
+        "estimated_input_tokens": None,
     }
     return row | over
 
@@ -274,10 +284,74 @@ async def test_check_rejects_invalid_text_columns(
     values = {"role": "generator", "model": "m", "currency": "USD"} | column_override
     stmt = text(
         "INSERT INTO usage_event (namespace_id, source, job_id, job_attempt, role, model, "
-        "input_tokens, output_tokens, duration_ms, cost_micros, currency) "
-        "VALUES (:ns, 'job', :job_id, 1, :role, :model, 1, 2, 3, 4, :currency)"
+        "input_tokens, output_tokens, duration_ms, cost_micros, currency, outcome, "
+        "has_server_usage) "
+        "VALUES (:ns, 'job', :job_id, 1, :role, :model, 1, 2, 3, 4, :currency, "
+        "'succeeded', true)"
     )
 
     with pytest.raises(IntegrityError):
         async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
             await session.execute(stmt, {"ns": ns, "job_id": uuid.uuid4()} | values)
+
+
+@pytest.mark.parametrize("outcome", [o.value for o in AttemptOutcome])
+async def test_every_attempt_outcome_is_accepted(
+    app_db: Database, world: dict[str, uuid.UUID], outcome: str
+) -> None:
+    ns = world["ns_a"]
+
+    await _insert(app_db, ns, _job_row(ns, outcome=outcome))
+
+
+async def test_outcome_check_matches_attempt_outcome_enum(migrated_db: DbUrls) -> None:
+    query = text(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+        "WHERE conname = 'ck_usage_event_outcome_valid'"
+    )
+
+    async with owner_engine(migrated_db) as eng, eng.connect() as conn:
+        definition = (await conn.execute(query)).scalar_one()
+
+    assert set(re.findall(r"'([a-z_]+)'", definition)) == {o.value for o in AttemptOutcome}
+
+
+async def test_unknown_outcome_rejected(app_db: Database, world: dict[str, uuid.UUID]) -> None:
+    ns = world["ns_a"]
+
+    with pytest.raises(IntegrityError):
+        await _insert(app_db, ns, _job_row(ns, outcome="exploded"))
+
+
+async def test_estimate_accepted_when_server_usage_absent(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    ns = world["ns_a"]
+
+    await _insert(app_db, ns, _job_row(ns, has_server_usage=False, estimated_input_tokens=120))
+
+
+async def test_estimate_rejected_when_server_usage_present(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    ns = world["ns_a"]
+
+    with pytest.raises(IntegrityError):
+        await _insert(app_db, ns, _job_row(ns, has_server_usage=True, estimated_input_tokens=120))
+
+
+async def test_negative_estimate_rejected(app_db: Database, world: dict[str, uuid.UUID]) -> None:
+    ns = world["ns_a"]
+
+    with pytest.raises(IntegrityError):
+        await _insert(app_db, ns, _job_row(ns, has_server_usage=False, estimated_input_tokens=-1))
+
+
+@pytest.mark.parametrize("column", ["outcome", "has_server_usage"])
+async def test_missing_required_attempt_columns_rejected(
+    app_db: Database, world: dict[str, uuid.UUID], column: str
+) -> None:
+    ns = world["ns_a"]
+
+    with pytest.raises(IntegrityError):
+        await _insert(app_db, ns, _job_row(ns, **{column: None}))

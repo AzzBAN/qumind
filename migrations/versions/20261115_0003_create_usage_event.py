@@ -15,6 +15,10 @@ Spec §6.3, plan D20, D22, P1-17.
   explicitly first, as the privileged role with ``app.namespace_id`` set (FORCE RLS applies
   to the owner too); the final namespace delete is then an invariant check that no ledger
   rows were missed.
+* One row per model-call attempt (D12/O6): ``outcome`` is the gateway AttemptOutcome;
+  ``has_server_usage`` is true when token counts were measured by the server. A non-measured
+  ``estimated_input_tokens`` is kept separate from the measured ``input_tokens`` and is only
+  allowed when ``has_server_usage`` is false.
 * RLS ENABLE + FORCE. The runtime role gets SELECT and INSERT only: the ledger is
   append-only, so no UPDATE or DELETE (rows are removed only by purge as the owner role).
 """
@@ -51,6 +55,9 @@ def upgrade() -> None:
             duration_ms integer NOT NULL,
             cost_micros bigint NOT NULL,
             currency text NOT NULL,
+            outcome text NOT NULL,
+            has_server_usage boolean NOT NULL,
+            estimated_input_tokens integer,
             CONSTRAINT pk_usage_event PRIMARY KEY (id),
             CONSTRAINT fk_usage_event_namespace_id_namespace
                 FOREIGN KEY (namespace_id) REFERENCES namespace (id) ON DELETE RESTRICT,
@@ -69,6 +76,16 @@ def upgrade() -> None:
             ),
             CONSTRAINT ck_usage_event_job_attempt_positive CHECK (
                 job_attempt IS NULL OR job_attempt >= 1
+            ),
+            CONSTRAINT ck_usage_event_outcome_valid CHECK (
+                outcome IN ('succeeded', 'timeout', 'transport_error', 'rate_limited',
+                    'server_error', 'rejected', 'malformed_response', 'cancelled', 'error')
+            ),
+            CONSTRAINT ck_usage_event_estimated_input_tokens_non_negative CHECK (
+                estimated_input_tokens IS NULL OR estimated_input_tokens >= 0
+            ),
+            CONSTRAINT ck_usage_event_estimate_only_without_server_usage CHECK (
+                estimated_input_tokens IS NULL OR has_server_usage = false
             ),
             CONSTRAINT ck_usage_event_currency_iso CHECK (currency ~ '^[A-Z]{3}$'),
             CONSTRAINT ck_usage_event_model_non_empty CHECK (model <> ''),
