@@ -199,6 +199,15 @@ Project subagents in `.claude/agents/`:
 
 Pipeline: `qumind-architect` → (`db-migration-specialist` + `python-coder` / `rag-engineer`) → `qa-gatekeeper` → `devops-ci`.
 
+### Delegation (MANDATORY, standing instruction — no need to ask each time)
+
+- The main session **orchestrates**: it reads the plan, dispatches, reviews results, and reports. It does not write production code, migrations, tests, or CI itself.
+- Every plan task, and any implementation work outside the plan, is dispatched **by name** to the owning agent above (`subagent_type` = agent name), so it runs on that agent's configured model. When a plan task names an owner, use that owner.
+- After each implementation task, dispatch `qa-gatekeeper` before starting the next task. Use `qumind-architect` for anything in the escalation list in `.claude/rules/common/architecture.md`, and for the final branch review.
+- Never use `general-purpose`, `fork`, or the user-global agents (`implementer`, `architect`, …) for work these agents cover.
+- Handle inline, without an agent: answering questions, reading or searching to explain something, small edits to docs or config, and git operations.
+- Before each dispatch, state in one line which agent gets which task.
+
 Detailed rules: `.claude/rules/common/*.md` and `.claude/rules/python/*.md`.
 
 ---

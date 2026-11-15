@@ -1,6 +1,6 @@
 ---
 name: devops-ci
-description: DevOps for Qumind — Dockerfiles (api, worker), docker-compose for Postgres+pgvector, Redis, and local model servers (Ollama for dev, vLLM for GPU), GitHub Actions CI (lint, types, tests, migrations, OpenAPI diff, eval smoke), env config.
+description: Use proactively for any Docker, compose, CI, or local model-serving work. DevOps for Qumind — Dockerfiles (api, worker), docker-compose for Postgres+pgvector, Redis, and local model servers (Ollama for dev, vLLM for GPU), GitHub Actions CI (lint, types, tests, migrations, OpenAPI diff, eval smoke), env config.
 model: sonnet
 effort: medium
 tools:

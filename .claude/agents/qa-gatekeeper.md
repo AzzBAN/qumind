@@ -1,6 +1,6 @@
 ---
 name: qa-gatekeeper
-description: Verification gatekeeper for Qumind — runs ruff/mypy/pytest (unit + integration), checks coverage >= 80%, required isolation/idempotency/gate tests, OpenAPI snapshot diff, and eval smoke suite. Use per task and before any PR.
+description: Use proactively after every implementation task and before any PR. Verification gatekeeper for Qumind — runs ruff/mypy/pytest (unit + integration), checks coverage >= 80%, required isolation/idempotency/gate tests, OpenAPI snapshot diff, and eval smoke suite. Use per task and before any PR.
 model: sonnet
 effort: medium
 tools:

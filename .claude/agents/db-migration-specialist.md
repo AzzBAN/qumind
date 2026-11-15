@@ -1,6 +1,6 @@
 ---
 name: db-migration-specialist
-description: PostgreSQL + pgvector specialist for Qumind — hand-written Alembic migrations with downgrade, HNSW/btree indexes, Row Level Security policies on namespace_id, query plans for filtered vector search.
+description: Use proactively for any schema, migration, index, or RLS change. PostgreSQL + pgvector specialist for Qumind — hand-written Alembic migrations with downgrade, HNSW/btree indexes, Row Level Security policies on namespace_id, query plans for filtered vector search.
 model: sonnet
 effort: medium
 tools:
