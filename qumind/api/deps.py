@@ -9,6 +9,12 @@ from structlog.contextvars import bind_contextvars
 
 from qumind.core.auth.errors import InvalidApiKey
 from qumind.core.auth.schemas import ClientApp
+from qumind.core.documents.schemas import (
+    CollectionRead,
+    CollectionUpsert,
+    DocumentUpsert,
+    DocumentUpsertResult,
+)
 from qumind.core.tenancy.schemas import NamespaceRead
 
 _bearer = HTTPBearer(auto_error=False, description="Client app API key")
@@ -36,6 +42,44 @@ class NamespaceOperations(Protocol):
     async def freeze(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead: ...
 
     async def unfreeze(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead: ...
+
+
+class DocumentOperations(Protocol):
+    """Satisfied by ``core.ingestion.commands.DocumentCommands``."""
+
+    async def put_collection(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        data: CollectionUpsert,
+    ) -> CollectionRead: ...
+
+    async def delete_collection(
+        self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str
+    ) -> None: ...
+
+    async def put_document(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        data: DocumentUpsert,
+    ) -> DocumentUpsertResult: ...
+
+    async def delete_document(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+    ) -> None: ...
+
+
+def get_documents(request: Request) -> DocumentOperations:
+    operations: DocumentOperations = request.app.state.documents
+    return operations
 
 
 def get_namespaces(request: Request) -> NamespaceOperations:

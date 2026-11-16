@@ -43,3 +43,10 @@ class PayloadTooLargeError(QumindError):
 class ConfigurationError(QumindError):
     code = "configuration_error"
     default_message = "The service is misconfigured"
+
+
+class QueueUnavailable(QumindError):  # noqa: N818  # mirrors NamespaceNotFound naming
+    """The queue backend could not take a task (callers log it; a sweeper re-enqueues)."""
+
+    code = "queue_unavailable"
+    default_message = "The task queue is unavailable"

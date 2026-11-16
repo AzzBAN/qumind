@@ -1,0 +1,144 @@
+"""Collection and document use cases: one transaction per call, queued work after commit.
+
+Lives in ``ingestion`` because it ties document writes to the index task; ``documents`` sits
+below it and ``jobs`` above it (the queue is consumed through the ``TaskEnqueuer`` Protocol).
+
+This is what the API layer talks to, so it never handles sessions, RLS contexts, or the queue.
+Each call resolves ``client_app -> namespace`` (another client app's namespace, or one being
+purged, is ``NamespaceNotFound``), sets the namespace RLS context, runs the service, commits,
+and only then enqueues index and stored-file cleanup tasks (D18, D28). A request that rolls back
+therefore enqueues nothing. A failed enqueue is logged, not raised: the data is committed, and the
+sweeper re-enqueues pending documents and due outbox rows.
+"""
+
+import uuid
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from typing import Protocol
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from qumind.core.db.rls import RlsContext, apply_rls_context
+from qumind.core.db.session import Database
+from qumind.core.documents.schemas import (
+    CollectionRead,
+    CollectionUpsert,
+    DocumentUpsert,
+    DocumentUpsertResult,
+    StorageDeletionRead,
+)
+from qumind.core.documents.service import DocumentService
+from qumind.core.documents.tasks import DELETE_STORED_FILES_TASK, delete_files_task_args
+from qumind.core.errors import QueueUnavailable
+from qumind.core.ingestion.tasks import INDEX_DOCUMENT_TASK, index_job_id, index_task_args
+from qumind.core.observability import get_logger
+from qumind.core.tenancy.service import NamespaceService
+
+log = get_logger("qumind.documents")
+
+
+class TaskEnqueuer(Protocol):
+    """Satisfied by ``core.jobs.queue.TaskQueue``."""
+
+    async def enqueue(
+        self, name: str, args: Mapping[str, str], *, job_id: str | None = None
+    ) -> bool: ...
+
+
+class DocumentCommands:
+    def __init__(
+        self,
+        database: Database,
+        service: DocumentService,
+        queue: TaskEnqueuer,
+        namespaces: NamespaceService | None = None,
+    ) -> None:
+        self._database = database
+        self._service = service
+        self._queue = queue
+        self._namespaces = namespaces or NamespaceService()
+
+    @asynccontextmanager
+    async def _scope(
+        self, client_app_id: uuid.UUID, namespace_key: str
+    ) -> AsyncIterator[tuple[AsyncSession, uuid.UUID]]:
+        async with self._database.unit_of_work(RlsContext(client_app_id=client_app_id)) as session:
+            namespace = await self._namespaces.get_by_external_key(
+                session, client_app_id, namespace_key
+            )
+            await apply_rls_context(
+                session, RlsContext(client_app_id=client_app_id, namespace_id=namespace.id)
+            )
+            yield session, namespace.id
+
+    async def put_collection(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        data: CollectionUpsert,
+    ) -> CollectionRead:
+        async with self._scope(client_app_id, namespace_key) as (session, namespace_id):
+            return await self._service.upsert_collection(
+                session, namespace_id, collection_key, data
+            )
+
+    async def delete_collection(
+        self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str
+    ) -> None:
+        async with self._scope(client_app_id, namespace_key) as (session, namespace_id):
+            deletion = await self._service.delete_collection(
+                session, client_app_id, namespace_id, collection_key
+            )
+        await self._enqueue_cleanup(deletion)
+
+    async def put_document(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        data: DocumentUpsert,
+    ) -> DocumentUpsertResult:
+        async with self._scope(client_app_id, namespace_key) as (session, namespace_id):
+            result = await self._service.upsert_document(
+                session, client_app_id, namespace_id, collection_key, document_key, data
+            )
+        if result.should_index and result.content_hash is not None:
+            await self._enqueue_index(namespace_id, result.document_id, result.content_hash)
+        return result
+
+    async def delete_document(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+    ) -> None:
+        async with self._scope(client_app_id, namespace_key) as (session, namespace_id):
+            deletion = await self._service.delete_document(
+                session, client_app_id, namespace_id, collection_key, document_key
+            )
+        await self._enqueue_cleanup(deletion)
+
+    async def _enqueue_index(
+        self, namespace_id: uuid.UUID, document_id: uuid.UUID, content_hash: str
+    ) -> None:
+        await self._enqueue(
+            INDEX_DOCUMENT_TASK,
+            index_task_args(namespace_id, document_id, content_hash),
+            job_id=index_job_id(document_id, content_hash),
+        )
+
+    async def _enqueue_cleanup(self, deletion: StorageDeletionRead) -> None:
+        await self._enqueue(
+            DELETE_STORED_FILES_TASK, delete_files_task_args(deletion.namespace_id, deletion.id)
+        )
+
+    async def _enqueue(
+        self, name: str, args: Mapping[str, str], *, job_id: str | None = None
+    ) -> None:
+        try:
+            await self._queue.enqueue(name, args, job_id=job_id)
+        except QueueUnavailable:
+            log.warning("enqueue_failed", task=name, job_id=job_id)

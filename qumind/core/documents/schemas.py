@@ -8,7 +8,8 @@ from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from qumind.core.documents.models import Collection, Document, DocumentStatus, StorageDeletion
+from qumind.core.documents.models import Collection, Document, StorageDeletion
+from qumind.core.documents.models import DocumentStatus as DocumentStatus  # re-export for adapters
 
 type ContentType = Literal["text/markdown", "text/plain"]
 DEFAULT_CONTENT_TYPE: ContentType = "text/markdown"
@@ -91,17 +92,34 @@ class DocumentUpsert(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     content: str | None = Field(
-        default=None, min_length=1, description="Inline markdown or text", examples=["# Title"]
+        default=None,
+        min_length=1,
+        description=(
+            "Inline markdown or text. Omit to keep the current content; `null` is rejected (422)"
+        ),
+        examples=["# Title"],
     )
-    path: list[PathSegment] | None = Field(default=None, description="Ordered path hierarchy")
-    title: str | None = Field(default=None, description="Display title", examples=["Intro"])
+    path: list[PathSegment] | None = Field(
+        default=None,
+        description=(
+            "Ordered path hierarchy. Omit to keep it; `null` is rejected (422), send `[]` to clear"
+        ),
+    )
+    title: str | None = Field(
+        default=None,
+        description="Display title. Omit to keep it; `null` clears it",
+        examples=["Intro"],
+    )
     metadata: dict[str, JsonValue] | None = Field(default=None, description="Free-form metadata")
     source_updated_at: AwareDatetime | None = Field(
         default=None, description="Source modification time; older than stored is ignored"
     )
     content_type: ContentType = Field(
         default=DEFAULT_CONTENT_TYPE,
-        description="Parser for inline content; not part of the content hash",
+        description=(
+            "Optional parser for inline content: `text/markdown` (default) or `text/plain`. "
+            "Not part of the content hash, so changing only this does not re-index"
+        ),
         examples=["text/markdown"],
     )
 
