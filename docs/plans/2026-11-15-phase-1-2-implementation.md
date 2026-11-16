@@ -455,6 +455,7 @@ Tests first: `test_same_idempotency_key_returns_same_job`, `test_same_key_other_
 Verify: GATE+I.
 
 **P1-41: arq adapter and worker entrypoint.** `python-coder`. Depends on: P1-40, P1-27. Check B1 before adding the dependency.
+P1-28 note (2026-11-16): `build_app` wires a placeholder `InMemoryTaskQueue`, so index and cleanup tasks are not delivered in a real deployment until this task replaces it with the arq queue (`build_app` and the worker must share it). `DocumentCommands._enqueue` logs `enqueue_failed` on `QueueUnavailable` and does not raise, so the arq adapter must map its enqueue errors to `QueueUnavailable`. The stack is not production-ready before this task.
 Files: `qumind/core/jobs/arq_queue.py`, `qumind/worker/{main.py,tasks.py}` (thin: `index_document`, `fetch_file`, `delete_stored_files`, `run_job`, `deliver_webhook`, `purge_namespace`, `sweep`). Messages carry `namespace_id`. Details:
 - `run_job`: up to 3 attempts on transient errors, then `model_unavailable`. Runtime `content_not_ready` check.
 - A configured per-attempt job timeout (`QUMIND_JOB_TIMEOUT_S`) defines the running attempt's lease (D17).
