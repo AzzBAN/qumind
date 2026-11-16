@@ -1,6 +1,6 @@
 # Qumind Engine — Design Specification
 
-> Status: **Draft v1 (unreleased)**, architecture planning only; nothing built yet. Amendments A1–A14 and owner decisions D10–D24 applied 2026-11-15 (see *Amendments applied* at the end).
+> Status: **Draft v1 (unreleased)**, architecture planning only; nothing built yet. Amendments A1–A14 and owner decisions D10–D24 applied 2026-11-15 (see *Amendments applied* at the end). Architect decisions D25–D27 (M1.4 content source and upsert semantics) added 2026-11-16, **confirmed by owner 2026-11-16**.
 > Scope: the **Qumind** engine only. How a specific product integrates with Qumind is documented in that product's own repository.
 
 ---
@@ -70,6 +70,9 @@ The first pipeline is **`assessment`**: generating grounded practice questions f
 | D22 | **`usage_event` indexing rows also snapshot `collection_key`**, alongside `document_key`; the CHECK requires both for `source = indexing` (§6.3) | Owner (2026-11-15, D16–D20 follow-up) |
 | D23 | **Pipeline-specific settings live in the pipeline, not in core config.** The assessment `max_question_count` (default 50) is assessment pipeline configuration, because core must not carry pipeline vocabulary (§6.8) | Owner (2026-11-15, D16–D20 follow-up) |
 | D24 | **`namespace` RLS also admits a namespace context:** the policy is `client_app_id = NULLIF(current_setting('app.client_app_id', true), '')::uuid OR id = NULLIF(current_setting('app.namespace_id', true), '')::uuid`. Workers and sweeper-dispatched items set only `app.namespace_id` and can then see (and fence on) their own namespace row. A namespace context already grants all of that namespace's data, so seeing its own row adds no access; unset settings still fail closed (§6.3, §6.13) | Owner (2026-11-15, D17 write-fence follow-up) |
+| D25 | **Inline content is stored as an original:** inline `content` on a `PUT` is written through the file store as a `document_file` row (`origin = inline`, `mime_type` from the optional `content_type`, default `text/markdown`), exactly like an uploaded file. Each content version is an immutable object with a fresh file ID, so indexing reads one path for every source and always gets the bytes that match its expected hash. The document service writes it, inside the fenced transaction, only when the content hash changes; a failure before commit leaves at most one unreferenced object under the document's prefix, which is never read and is removed by the document or collection prefix delete, or purge (§6.3, §6.4, §6.5) | Architect (2026-11-16, M1.4); owner confirmed 2026-11-16 |
+| D26 | **Current content source:** `document_file.superseded_at` (`NULL` = current). A partial unique index allows at most one current row per document. Replacing a source sets `superseded_at` on the old row and inserts the new one in the same transaction. No current row means the document has no content yet. `document.content_hash` always equals the current row's `content_hash` once it is stored (§6.3, §6.4) | Architect (2026-11-16, M1.4); owner confirmed 2026-11-16 |
+| D27 | **Omitted vs `null` on `PUT`:** an omitted field leaves the stored value unchanged. An explicit `"title": null` clears the title (documents and collections). Explicit `null` for `content`, `path`, or `metadata` is rejected with `422` (send `[]` or `{}` to clear `path` or `metadata`; v1 has no way to remove a content source) (§6.4) | Architect (2026-11-16, M1.4); owner confirmed 2026-11-16 |
 
 ---
 
@@ -140,7 +143,7 @@ There is no separate `embeddings` module: the embedder is a model **role** in `c
 
 **Dependency rule:** `api|worker|cli → pipelines → core`. `core` never imports `pipelines`; pipelines never import each other.
 
-**Stack:** Python 3.12, uv, FastAPI, Pydantic v2, SQLAlchemy 2 async + asyncpg, Alembic, pgvector, Redis-backed queue (arq or Dramatiq, chosen in the plan), PyMuPDF or Docling, httpx, structlog + OpenTelemetry, ruff, mypy --strict, pytest + testcontainers.
+**Stack:** Python 3.12, uv, FastAPI, Pydantic v2, SQLAlchemy 2 async + asyncpg, Alembic, pgvector, Redis-backed queue (arq or Dramatiq, chosen in the plan), pypdfium2 (PDF), markdown-it-py, httpx, structlog + OpenTelemetry, ruff, mypy --strict, pytest + testcontainers.
 
 ### 6.2 Core concepts
 
@@ -182,8 +185,11 @@ document       (id, namespace_id, collection_id, external_key, path JSONB, title
                 status[pending|indexed|failed], index_error JSONB,
                 metadata JSONB, created_at, updated_at)
                                                     UNIQUE (namespace_id, collection_id, external_key)
-document_file  (id, namespace_id, document_id, storage_key, mime_type, size_bytes,
-                content_hash, status, created_at)
+document_file  (id, namespace_id, document_id, origin[inline|upload|fetch], storage_key,
+                mime_type, size_bytes, content_hash, status[pending|stored],
+                superseded_at NULL, created_at)
+                                                    UNIQUE (namespace_id, document_id)
+                                                      WHERE superseded_at IS NULL  -- D26
 storage_deletion (id, namespace_id, storage_prefix, attempts, next_attempt_at, last_error,
                 created_at)                         -- outbox for stored-file deletes (D18)
 chunk          (id, namespace_id, collection_id, document_id, ordinal, content_hash, text,
@@ -209,6 +215,7 @@ usage_event    (id, namespace_id, source[job|indexing], job_id NULL, job_attempt
 Notes:
 - **Secrets.** `api_key.key_hash` is a keyed hash; the plaintext key is shown once and never stored. `key_prefix` is a non-secret prefix kept for display and support. `client_app.webhook_secret` must be recoverable to sign deliveries, so it is stored **encrypted** (with a key from configuration), never hashed and never in plaintext.
 - **Indexed version.** `document.content_hash` is the latest content received; `document.indexed_content_hash` is the version retrieval serves. Each chunk carries the `content_hash` of the version it came from, and retrieval reads only chunks whose `content_hash` equals their document's `indexed_content_hash`. Re-indexing writes the new chunks first, then swaps `indexed_content_hash` and deletes the old chunks and their topic links in one transaction. This is how §6.4 rule 2 holds. A failed indexing run sets `status = failed` and records a client-safe `index_error`.
+- **Content source** (D25, D26). Every content version, inline or file, is a `document_file` row plus an immutable stored object under the document's storage prefix. The row with `superseded_at IS NULL` is the current source; superseded rows and their objects are kept (D21; inline versions, see §9.5). `status = pending` exists for fetch URLs not yet fetched (§6.4 rule 4); inline and uploaded sources are written `stored`. The `document` table has no content column.
 - **`chunk.collection_id`** is denormalized from the document so that vector search applies the namespace and collection allow-list filters on the chunk row itself, in the same statement as the distance ordering.
 - `embedding_model` on every vector row allows a later model change via background re-embedding. Queries filter by the active model.
 - **`usage_event`** is a ledger (D20): one row per model call, including failed attempts. `source` (a `StrEnum`, `job` or `indexing`) says what the call was for, and the CHECK is built on it. `job` rows set `job_id` and `job_attempt`. `indexing` rows (embedding, topic extraction) set `document_id`, plus `document_key` and `collection_key` (D22), text snapshots of the document's and its collection's external keys at call time, so the row stays readable after the document or collection is deleted.
@@ -245,6 +252,9 @@ Behavior:
 3. Out-of-order delivery: the higher `source_updated_at` wins; stale updates are ignored.
 4. File fetch URLs must be HTTPS and are fetched once by the worker; Qumind stores the file under its own storage key.
 5. **Content source.** A document's content comes from **either** inline `content` (markdown or text) on the `PUT`, **or** exactly one attached file. Attaching a file replaces the current content source. The previous original file, if any, is kept and is no longer the content source (D21); the same holds when inline `content` replaces a file. A `PUT` that omits `content` updates only `path`, title, and metadata, and leaves the current content source as it is. A document created with no `content` and no file stays `pending` until content arrives.
+   - Inline `content` is stored as an original in the file store (D25). An optional `content_type` (`text/markdown`, the default, or `text/plain`) picks the parser. It is not part of the hash, so changing only `content_type` with identical bytes does not re-index.
+   - Exactly one source is current (D26). New content (a changed hash) supersedes the current source in the same transaction; unchanged or stale content writes nothing.
+   - Omitted fields are left unchanged. An explicit `"title": null` clears the title; explicit `null` for `content`, `path`, or `metadata` is a `422` (D27).
 6. **`PUT document` response.** Always `200 {document_key, status, outcome}`, where `outcome` is one of `created`, `content_changed`, `reindex_queued`, `metadata_changed`, `unchanged`, or `stale_ignored` (a stale `source_updated_at`, rule 3).
    - **`reindex_queued`** (D16): the submitted content is unchanged, or the `PUT` omits `content` (metadata only), but the document's `status` is `failed` or its `content_hash` differs from its `indexed_content_hash`. Indexing is queued again, `status` returns to `pending`, and `index_error` is cleared.
    - `outcome` is documented in `/v1` as an **extensible** enum: clients must tolerate values they don't know, so adding one is non-breaking.
@@ -261,14 +271,14 @@ Behavior:
 
 ### 6.5 Indexing
 
-1. **Parse:** markdown/text as-is; PDF → text (PyMuPDF/Docling). Images are ignored in v1.
+1. **Parse:** read the bytes of the current source (D26), and check that their SHA-256 equals the expected content hash. The parser is chosen by the source's `mime_type`: markdown/text as-is; PDF → text (pypdfium2). Images are ignored in v1. A missing object or a hash mismatch fails the run with `index_error` code `source_unavailable`, unless the document's `content_hash` has moved on, in which case the run is stale and does nothing.
 2. **Chunk:** structure-aware (headings, then paragraphs), 300–800 tokens with small overlap. Each chunk keeps its document `path`. A document over the configured chunk limit fails with `index_error` code `too_many_chunks`, never truncated (D19).
 3. **Embed** with the `embedder` role. Every embedding and topic-extraction call is metered against the document (§6.3).
 4. **Extract topics:** per document, the `topic_extractor` returns 3–10 topics `{label, description, chunk_ordinals}` via structured output.
 5. **Merge per collection:** a topic whose embedding is within a tuned threshold of an existing topic merges into it; the old ID gets a `topic_alias`. APIs always return canonical topic IDs and resolve aliases on input.
 6. Swap in the new version atomically (§6.3, *Indexed version*) and mark the document `indexed`. Any failure in steps 1–5 marks it `failed` with `index_error`, removes the chunks that run wrote, and leaves the previously indexed version, if any, being served. A later `PUT`, even with the same content, re-queues it (`reindex_queued`, §6.4 rule 6, D16).
 
-Indexing runs for one document are serialized (one at a time per document). A run whose expected content hash is already the `indexed_content_hash`, or is no longer the document's `content_hash`, does nothing. Indexing writes go through the namespace write fence (§6.13).
+Indexing runs for one document are serialized (one at a time per document). A run whose expected content hash is already the `indexed_content_hash`, or is no longer the document's `content_hash`, does nothing. The swap in step 6 re-checks this under a row lock: if a newer `PUT` landed during the run, the run deletes its chunks and leaves the swap to the newer run. Indexing writes go through the namespace write fence (§6.13). `index_error.code` is an extensible enum, like `outcome` (§6.4 rule 6).
 
 ### 6.6 Retrieval strategies (`core/retrieval`)
 
@@ -444,7 +454,7 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
   3. The namespace row is deleted, and the external key is free again.
   A crash at any point resumes from the namespace row, which is still `purging`. Other namespaces are untouched.
 
-**Retention** (D11). Job `input` and `output` (including generated content), usage events, and webhook deliveries are kept until namespace purge. Usage events also survive document and collection deletes (D20). Original files are not discarded after indexing, and a file replaced as a document's content source is not discarded either (D21). They are kept until their document or collection is deleted (D18, §6.4 rule 10) or the namespace is purged. Phase 1 has no time-based expiry (TTL) job.
+**Retention** (D11). Job `input` and `output` (including generated content), usage events, and webhook deliveries are kept until namespace purge. Usage events also survive document and collection deletes (D20). Original files are not discarded after indexing, and a file replaced as a document's content source is not discarded either (D21). Superseded inline content versions (D25) are kept the same way in Phase 1, pending the owner's decision (§9.5). They are kept until their document or collection is deleted (D18, §6.4 rule 10) or the namespace is purged. Phase 1 has no time-based expiry (TTL) job.
 
 ---
 
@@ -482,8 +492,9 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
 
 1. **Final local models and hardware** for each role (Qwen-family is the current candidate), and where they're hosted. This includes the embedder and its vector dimension (plan O1).
 2. **Quality thresholds** for using output without human review: answer-key correctness, grounding-gate recall, duplicate rate, and Indonesian parity (plan O2).
-3. **PDF library licence:** AGPL PyMuPDF, a commercial PyMuPDF licence, or a permissive alternative (plan O3). The stack line in §6.1 and the parse step in §6.5 name PyMuPDF/Docling only until this is decided.
+3. **PDF library licence:** Decided 2026-11-16 (owner): pypdfium2 (plan O3, B2). The stack line in §6.1 and the parse step in §6.5 now name it. Docling stays an optional later adapter.
 4. **Golden-set ownership:** who writes and clears the Indonesian golden set, and who does the human audit sample (plan O8).
+5. **Retention of superseded inline content** (plan O12; a new item, not the former §9.5 closed by D21). D25 stores every inline content version as an object. Keep them like replaced files until document or collection delete or purge (the Phase 1 default, consistent with D11 and D21), or delete a superseded inline version once a newer source is current? Storage grows with every content edit under the default. `document_file.origin` lets either choice be built without a schema change.
 
 ## 10. Left to the Builder
 
@@ -522,6 +533,9 @@ Owner-approved amendments from `docs/plans/2026-11-15-phase-1-2-implementation.m
 | D22 | `usage_event.collection_key` snapshot on indexing rows; CHECK requires it for `source = indexing` | §3, §6.3 |
 | D23 | `max_question_count` (default 50) is assessment pipeline configuration, not core configuration | §3, §6.8 |
 | D24 | `namespace` RLS policy also admits `id = app.namespace_id`, so namespace-only contexts (workers, sweeper items) can see and fence on their own namespace row | §3, §6.3, §6.13 |
+| D25 | Inline content stored as an immutable `document_file` object (`origin = inline`); optional `content_type`; `source_unavailable` index error; swap re-check (architect, 2026-11-16, pending owner) | §3, §6.3, §6.4, §6.5, §6.13, §9 |
+| D26 | `document_file.superseded_at` marks replaced sources; partial unique index for one current source per document (architect, 2026-11-16, pending owner) | §3, §6.3, §6.4 |
+| D27 | Omitted `PUT` fields unchanged; explicit `null` clears `title`; explicit `null` on `content`, `path`, `metadata` is `422` (architect, 2026-11-16, pending owner) | §3, §6.4 |
 
 Owner decisions recorded the same day as D10–D15 (§3): plan O4 (freeze), O5 (retention), O6 (usage reporting), O7 (rates are config), O10 (CLI-only provisioning), O11 (async purge). D16–D20 are the owner's answers to the open items raised during P1-00. On 2026-11-15 the owner also confirmed the architect's reading of D16–D20 as written above: the outcome precedence order; a metadata-only `PUT` on a failed document re-queues it; `reindex_queued` resets `status` to `pending` and clears `index_error`; `outcome` is an extensible enum; the `FOR SHARE` write fence covers ingestion and indexing writes from the API and the worker; setting `cancelled` is the only write allowed while `purging`; the lease is the attempt's start plus `QUMIND_JOB_TIMEOUT_S`; the purge delete order; the app role's `UPDATE` on `namespace`; one outbox row per deleted document or collection, with `collection_id` in the storage key layout; the `400`/`422` split overriding FastAPI's default; `too_many_chunks`; and the CHECK also requiring `job_attempt` and `document_key`. D21 closes the replaced-file open item, D22 adds `collection_key`, and D23 keeps assessment settings out of core config. D24 (owner, 2026-11-15) widens the `namespace` RLS policy so the D17 write fence works in worker context, where only `app.namespace_id` is set. Plan O1, O2, O3, O8, O9 remain open.
 
@@ -535,3 +549,8 @@ How D16–D24 would be classified after v1 is released:
 - **D22:** internal, like D20.
 - **D23:** internal. Only where the setting lives changes; the `422 invalid_job_input` behaviour and the default of 50 are unchanged.
 - **D24:** internal. A database policy change only; no route, payload, or status code changes.
+
+How D25–D27 would be classified after v1 is released (all land before release, so none is breaking now):
+- **D25:** storage is internal. The optional `content_type` input is non-breaking. `source_unavailable` is a new `index_error.code` value, non-breaking because the code is documented as extensible.
+- **D26:** internal. A schema change only; no route or payload changes.
+- **D27:** semantics, defined now. Changing what `null` means after release would be breaking, which is why it is fixed before `/v1` ships.
