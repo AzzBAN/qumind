@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from qumind.core.config import Env, ModelRole, Settings, StructuredOutputMode
+from qumind.core.config import ChunkingSettings, Env, ModelRole, Settings, StructuredOutputMode
 
 _REQUIRED = {
     "QUMIND_DATABASE_URL": "postgresql+asyncpg://app:x@localhost:5432/qumind",
@@ -221,3 +221,33 @@ def test_role_api_key_loads_as_secret_and_is_masked(monkeypatch: pytest.MonkeyPa
     assert api_key.get_secret_value() == FAKE_SERVER_API_KEY
     for rendered in (repr(settings), str(settings), settings.model_dump_json()):
         assert FAKE_SERVER_API_KEY not in rendered
+
+
+def test_chunking_defaults_match_the_spec_bounds() -> None:
+    chunking = _load().chunking
+
+    assert (chunking.min_tokens, chunking.max_tokens) == (300, 800)
+    assert 0 < chunking.overlap_tokens < chunking.min_tokens
+
+
+def test_settings_load_chunking_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_CHUNKING__MAX_TOKENS", "600")
+    monkeypatch.setenv("QUMIND_CHUNKING__OVERLAP_TOKENS", "0")
+
+    chunking = _load().chunking
+
+    assert chunking.max_tokens == 600
+    assert chunking.overlap_tokens == 0
+
+
+@pytest.mark.parametrize(
+    ("min_tokens", "max_tokens", "overlap_tokens"),
+    [(800, 800, 64), (900, 800, 64), (300, 800, 201), (300, 16, 0)],
+)
+def test_chunking_rejects_inconsistent_bounds(
+    min_tokens: int, max_tokens: int, overlap_tokens: int
+) -> None:
+    with pytest.raises(ValidationError):
+        ChunkingSettings(
+            min_tokens=min_tokens, max_tokens=max_tokens, overlap_tokens=overlap_tokens
+        )
