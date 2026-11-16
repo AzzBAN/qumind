@@ -14,7 +14,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
-from tests.integration.conftest import ROOT, DbUrls, upgrade_head
+from tests.integration.conftest import ROOT, DbUrls, alembic_head, upgrade_head
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
 
 pytestmark = pytest.mark.integration
@@ -349,7 +349,7 @@ async def test_downgrade_fails_loudly_when_fetch_rows_exist(
                 text("SELECT relforcerowsecurity FROM pg_class WHERE relname = 'document_file'")
             )
         ).scalar_one()
-    assert version == "0006"
+    assert version == alembic_head()  # the failed run rolled back, head's downgrade included
     assert forced is True
 
 

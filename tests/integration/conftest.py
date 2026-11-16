@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from pydantic import SecretStr
 from sqlalchemy import text
 from testcontainers.community.postgres import PostgresContainer
@@ -74,16 +75,24 @@ def _copy_bootstrap(container: PostgresContainer) -> None:
     )
 
 
+def alembic_head() -> str:
+    """Current head revision id, derived from the migration scripts."""
+    head = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini"))).get_current_head()
+    if head is None:
+        raise RuntimeError("no alembic head revision found")
+    return head
+
+
 def upgrade_head(owner_url: str) -> None:
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.attributes["database_url"] = owner_url
     command.upgrade(cfg, "head")
 
 
-def downgrade_base(owner_url: str) -> None:
+def downgrade_base(owner_url: str, target: str = "base") -> None:
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.attributes["database_url"] = owner_url
-    command.downgrade(cfg, "base")
+    command.downgrade(cfg, target)
 
 
 @pytest.fixture(scope="session")
