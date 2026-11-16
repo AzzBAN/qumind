@@ -149,8 +149,8 @@ async def test_delete_collection_hard_deletes_documents_and_files(
         await s.execute(
             text(
                 "INSERT INTO document_file (namespace_id, document_id, origin, storage_key, "
-                "mime_type, size_bytes, content_hash, superseded_at) "
-                "SELECT namespace_id, id, 'upload', 'k/1', 'text/plain', 1, 'h', now() "
+                "mime_type, size_bytes, content_hash, status, superseded_at) "
+                "SELECT namespace_id, id, 'upload', 'k/1', 'text/plain', 1, 'h', 'stored', now() "
                 "FROM document"
             )
         )

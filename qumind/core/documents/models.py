@@ -1,12 +1,13 @@
-"""Collection, document, file, and storage-deletion outbox rows (spec §6.3; migration 0004).
+"""Collection, document, file, and storage-deletion outbox rows (spec §6.3; migrations 0004, 0006).
 
 Every table is namespaced (``namespace_id NOT NULL``, RLS enforced in the database). The
 ``namespace_id`` FK is ``ON DELETE RESTRICT`` (purge deletes rows explicitly first). Parent
 links are composite ``(namespace_id, id)`` FKs so a child can never point into another
 namespace, and cascade so deleting a collection or document removes its children.
-``document_file`` holds every content version, inline or uploaded (D25): ``origin`` says how
-it arrived and ``superseded_at IS NULL`` marks the single current source per document (D26,
-enforced by a partial unique index). Relationships, when added, must use ``lazy="raise"``.
+``document_file`` holds every content version, inline, uploaded, or fetched (D25, D29):
+``origin`` says how it arrived and ``superseded_at IS NULL`` marks the single current source
+per document (D26, enforced by a partial unique index). Relationships, when added, must use
+``lazy="raise"``.
 """
 
 import uuid
@@ -43,6 +44,7 @@ class DocumentStatus(StrEnum):
 class DocumentFileStatus(StrEnum):
     PENDING = "pending"
     STORED = "stored"
+    FAILED = "failed"
 
 
 class DocumentFileOrigin(StrEnum):
@@ -143,11 +145,28 @@ class DocumentFile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "namespace_id", "storage_key", name="uq_document_file_namespace_id_storage_key"
         ),
         CheckConstraint("origin IN ('inline', 'upload', 'fetch')", name="origin_valid"),
-        CheckConstraint("status IN ('pending', 'stored')", name="status_valid"),
+        CheckConstraint("status IN ('pending', 'stored', 'failed')", name="status_valid"),
         CheckConstraint("size_bytes >= 0", name="size_bytes_non_negative"),
         CheckConstraint("storage_key <> ''", name="storage_key_non_empty"),
         CheckConstraint("mime_type <> ''", name="mime_type_non_empty"),
         CheckConstraint("content_hash <> ''", name="content_hash_non_empty"),
+        # D29 (migration 0006): fetch rows carry a URL; only fetch rows may be pending/failed;
+        # a row is stored exactly when its content (hash, size, media type) is known.
+        CheckConstraint(
+            "(origin = 'fetch') = (source_url IS NOT NULL)", name="fetch_has_source_url"
+        ),
+        CheckConstraint("origin = 'fetch' OR status = 'stored'", name="non_fetch_is_stored"),
+        CheckConstraint(
+            "CASE WHEN status = 'stored' "
+            "THEN content_hash IS NOT NULL AND size_bytes IS NOT NULL AND mime_type IS NOT NULL "
+            "ELSE content_hash IS NULL AND size_bytes IS NULL AND mime_type IS NULL END",
+            name="stored_iff_content_known",
+        ),
+        CheckConstraint(
+            "source_url IS NULL "
+            "OR (source_url LIKE 'https://%' AND char_length(source_url) <= 2048)",
+            name="source_url_https_bounded",
+        ),
         Index("ix_document_file_namespace_id_document_id", "namespace_id", "document_id"),
         Index(
             "uq_document_file_namespace_id_document_id_current",
@@ -162,12 +181,14 @@ class DocumentFile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     origin: Mapped[str] = mapped_column(Text, nullable=False)
     storage_key: Mapped[str] = mapped_column(Text, nullable=False)
-    mime_type: Mapped[str] = mapped_column(Text, nullable=False)
-    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    content_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    status: Mapped[str] = mapped_column(
-        Text, nullable=False, server_default=text(f"'{DocumentFileStatus.PENDING.value}'")
-    )
+    # HTTPS URL of a fetch source (D29); never returned to clients.
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # mime_type, size_bytes, and content_hash are set exactly when status is "stored".
+    mime_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # No server default: every insert states the status.
+    status: Mapped[str] = mapped_column(Text, nullable=False)
     # NULL = the current source (D26).
     superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

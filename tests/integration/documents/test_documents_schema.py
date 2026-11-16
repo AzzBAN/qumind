@@ -65,8 +65,9 @@ async def _insert_file(
         await session.execute(
             text(
                 "INSERT INTO document_file (namespace_id, document_id, origin, storage_key, "
-                "mime_type, size_bytes, content_hash, superseded_at) "
-                "VALUES (:ns, :d, :o, :sk, 'text/plain', 1, 'h', "
+                "mime_type, size_bytes, content_hash, status, source_url, superseded_at) "
+                "VALUES (:ns, :d, :o, :sk, 'text/plain', 1, 'h', 'stored', "
+                "CASE WHEN :o = 'fetch' THEN 'https://example.com/f' END, "
                 "CASE WHEN :sup THEN now() END)"
             ),
             {

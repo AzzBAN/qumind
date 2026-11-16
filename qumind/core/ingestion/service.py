@@ -225,7 +225,7 @@ class _Plan:
     usage: IndexingUsage
     document_path: tuple[str, ...]
     storage_key: str | None  # None: no usable current source for the expected hash
-    mime_type: str
+    mime_type: str | None  # None whenever storage_key is None
 
 
 class IndexingService:
@@ -310,7 +310,7 @@ class IndexingService:
                 ),
                 document_path=tuple(str(segment["key"]) for segment in document.path),
                 storage_key=source.storage_key if source is not None and usable else None,
-                mime_type=source.mime_type if source is not None else "",
+                mime_type=source.mime_type if source is not None and usable else None,
             )
 
     async def _heal_status(self, session: AsyncSession, document: Document) -> None:
@@ -326,7 +326,7 @@ class IndexingService:
     # Phase 2: build (no transaction open) --------------------------------------------
 
     async def _build_chunks(self, plan: _Plan, expected_hash: str) -> tuple[Chunk, ...]:
-        if plan.storage_key is None:
+        if plan.storage_key is None or plan.mime_type is None:
             raise SourceUnavailable
         try:
             data = await self._file_store.get(plan.storage_key)
