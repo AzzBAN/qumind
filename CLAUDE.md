@@ -43,7 +43,7 @@ These are target commands; they become valid as the scaffolding lands. Do not in
 - **DB**: PostgreSQL + **pgvector**, SQLAlchemy 2.x async + `asyncpg`, migrations with **Alembic**
 - **Queue**: Redis-backed job queue (arq or Dramatiq, decided in the plan)
 - **Models**: **all local / self-hosted** via OpenAI-compatible inference servers (vLLM in prod, Ollama in dev). **Never call hosted LLM/embedding APIs** (OpenAI, Anthropic, Gemini, Voyage, Cohere, …). Final models not yet chosen; Qwen-family is the current candidate.
-- **Documents**: PyMuPDF or Docling for PDF; markdown/plain text native
+- **Documents**: pypdfium2 for PDF (via asyncio.to_thread); markdown/plain text native
 - **Observability**: structlog (JSON) + OpenTelemetry OTLP
 - **Tooling**: uv, ruff, mypy, pytest, pytest-asyncio, testcontainers
 
