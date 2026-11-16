@@ -17,7 +17,7 @@ CORE_FORBIDDEN_TARGETS = ADAPTERS | {"pipelines"}
 # Intra-core layers (plan B24), lowest first. Same-rank peers may import each other;
 # cycles are caught separately. Core areas not listed here are only cycle-checked.
 CORE_LAYERS: tuple[frozenset[str], ...] = (
-    frozenset({"errors", "config", "observability", "usage_types"}),
+    frozenset({"errors", "config", "observability", "usage_types", "net"}),
     frozenset({"db"}),
     frozenset({"metering", "auth", "tenancy"}),
     frozenset({"llm"}),
