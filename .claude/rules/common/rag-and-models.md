@@ -46,7 +46,7 @@ Prefer a different model for `verifier` than for `generator`. Report shortfall h
 
 ## Metering
 
-Every model call records a `usage_event`: role, model, input/output tokens, `duration_ms`, estimated `cost_micros` (integer, from a configured internal rate). No call bypasses metering.
+Every model call records a `usage_event`: role, model, input/output tokens, `duration_ms`, estimated `cost_micros` (integer, from a configured internal rate). No call bypasses metering, with one exception: the worker-startup embedding dimension probe has no namespace to meter against, so it uses a log-only recorder (structured log, no `usage_event` row; spec §9.8).
 
 ## Capacity
 
