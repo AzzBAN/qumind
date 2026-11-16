@@ -331,3 +331,20 @@ def test_fetch_settings_reject_invalid_values(
 
     with pytest.raises(ValidationError):
         _load()
+
+
+def test_topic_settings_defaults_are_positive() -> None:
+    topics = _load().topics
+
+    assert topics.window_tokens > 0
+    assert topics.window_overlap_chunks >= 0
+    assert topics.max_output_tokens > 0
+
+
+def test_settings_load_topic_windowing_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_TOPICS__WINDOW_TOKENS", "2000")
+    monkeypatch.setenv("QUMIND_TOPICS__WINDOW_OVERLAP_CHUNKS", "0")
+
+    topics = _load().topics
+
+    assert (topics.window_tokens, topics.window_overlap_chunks) == (2000, 0)
