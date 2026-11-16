@@ -4,7 +4,9 @@ Every table is namespaced (``namespace_id NOT NULL``, RLS enforced in the databa
 ``namespace_id`` FK is ``ON DELETE RESTRICT`` (purge deletes rows explicitly first). Parent
 links are composite ``(namespace_id, id)`` FKs so a child can never point into another
 namespace, and cascade so deleting a collection or document removes its children.
-Relationships, when added, must use ``lazy="raise"``.
+``document_file`` holds every content version, inline or uploaded (D25): ``origin`` says how
+it arrived and ``superseded_at IS NULL`` marks the single current source per document (D26,
+enforced by a partial unique index). Relationships, when added, must use ``lazy="raise"``.
 """
 
 import uuid
@@ -40,6 +42,12 @@ class DocumentStatus(StrEnum):
 class DocumentFileStatus(StrEnum):
     PENDING = "pending"
     STORED = "stored"
+
+
+class DocumentFileOrigin(StrEnum):
+    INLINE = "inline"
+    UPLOAD = "upload"
+    FETCH = "fetch"
 
 
 def _namespace_fk() -> Mapped[uuid.UUID]:
@@ -111,7 +119,7 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 
 class DocumentFile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """An original file. Replaced files are kept until delete or purge (D21)."""
+    """A content source version. Superseded rows are kept until delete or purge (D21, D26)."""
 
     __tablename__ = "document_file"
     __table_args__ = (
@@ -123,16 +131,25 @@ class DocumentFile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UniqueConstraint(
             "namespace_id", "storage_key", name="uq_document_file_namespace_id_storage_key"
         ),
+        CheckConstraint("origin IN ('inline', 'upload', 'fetch')", name="origin_valid"),
         CheckConstraint("status IN ('pending', 'stored')", name="status_valid"),
         CheckConstraint("size_bytes >= 0", name="size_bytes_non_negative"),
         CheckConstraint("storage_key <> ''", name="storage_key_non_empty"),
         CheckConstraint("mime_type <> ''", name="mime_type_non_empty"),
         CheckConstraint("content_hash <> ''", name="content_hash_non_empty"),
         Index("ix_document_file_namespace_id_document_id", "namespace_id", "document_id"),
+        Index(
+            "uq_document_file_namespace_id_document_id_current",
+            "namespace_id",
+            "document_id",
+            unique=True,
+            postgresql_where=text("superseded_at IS NULL"),
+        ),
     )
 
     namespace_id: Mapped[uuid.UUID] = _namespace_fk()
     document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    origin: Mapped[str] = mapped_column(Text, nullable=False)
     storage_key: Mapped[str] = mapped_column(Text, nullable=False)
     mime_type: Mapped[str] = mapped_column(Text, nullable=False)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -140,6 +157,8 @@ class DocumentFile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text(f"'{DocumentFileStatus.PENDING.value}'")
     )
+    # NULL = the current source (D26).
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class StorageDeletion(UUIDPrimaryKeyMixin, TimestampMixin, Base):

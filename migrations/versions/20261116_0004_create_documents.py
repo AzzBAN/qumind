@@ -16,7 +16,10 @@ Spec §6.3 (A3, D16, D18, D21), plan P1-20.
 * ``document.content_hash`` is the latest content received; ``indexed_content_hash`` is the
   version retrieval serves (NULL until first indexed). ``index_error`` is client-safe JSON.
 * ``document_file`` rows are kept when replaced as a content source (D21), so there is no
-  uniqueness on ``document_id``.
+  plain uniqueness on ``document_id``. Instead ``superseded_at`` marks the current source
+  (``NULL`` = current, D26) and a partial unique index allows at most one current row per
+  document. ``origin`` (``inline``, ``upload``, ``fetch``) records how the source arrived;
+  inline content is stored as a file object like any other (D25).
 * ``storage_deletion`` is the stored-file delete outbox (D18): one row per deleted document
   or collection prefix. The runtime role may DELETE its rows (the worker removes a row
   after the files are gone). The narrow SECURITY DEFINER sweeper function arrives with the
@@ -106,11 +109,13 @@ def upgrade() -> None:
             id uuid NOT NULL DEFAULT gen_random_uuid(),
             namespace_id uuid NOT NULL,
             document_id uuid NOT NULL,
+            origin text NOT NULL,
             storage_key text NOT NULL,
             mime_type text NOT NULL,
             size_bytes bigint NOT NULL,
             content_hash text NOT NULL,
             status text NOT NULL DEFAULT 'pending',
+            superseded_at timestamptz,
             created_at timestamptz NOT NULL DEFAULT now(),
             updated_at timestamptz NOT NULL DEFAULT now(),
             CONSTRAINT pk_document_file PRIMARY KEY (id),
@@ -121,6 +126,8 @@ def upgrade() -> None:
                 REFERENCES document (namespace_id, id) ON DELETE CASCADE,
             CONSTRAINT uq_document_file_namespace_id_storage_key
                 UNIQUE (namespace_id, storage_key),
+            CONSTRAINT ck_document_file_origin_valid
+                CHECK (origin IN ('inline', 'upload', 'fetch')),
             CONSTRAINT ck_document_file_status_valid CHECK (status IN ('pending', 'stored')),
             CONSTRAINT ck_document_file_size_bytes_non_negative CHECK (size_bytes >= 0),
             CONSTRAINT ck_document_file_storage_key_non_empty CHECK (storage_key <> ''),
@@ -132,6 +139,10 @@ def upgrade() -> None:
     op.execute(
         "CREATE INDEX IF NOT EXISTS ix_document_file_namespace_id_document_id "
         "ON document_file (namespace_id, document_id)"
+    )
+    op.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_file_namespace_id_document_id_current "
+        "ON document_file (namespace_id, document_id) WHERE superseded_at IS NULL"
     )
 
     op.execute(

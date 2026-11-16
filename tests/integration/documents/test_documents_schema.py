@@ -53,14 +53,29 @@ async def _insert_document(
         ).scalar_one()
 
 
-async def _insert_file(app_db: Database, ns: uuid.UUID, document_id: uuid.UUID) -> None:
+async def _insert_file(
+    app_db: Database,
+    ns: uuid.UUID,
+    document_id: uuid.UUID,
+    *,
+    origin: str = "upload",
+    superseded: bool = False,
+) -> None:
     async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
         await session.execute(
             text(
-                "INSERT INTO document_file (namespace_id, document_id, storage_key, mime_type, "
-                "size_bytes, content_hash) VALUES (:ns, :d, :sk, 'text/plain', 1, 'h')"
+                "INSERT INTO document_file (namespace_id, document_id, origin, storage_key, "
+                "mime_type, size_bytes, content_hash, superseded_at) "
+                "VALUES (:ns, :d, :o, :sk, 'text/plain', 1, 'h', "
+                "CASE WHEN :sup THEN now() END)"
             ),
-            {"ns": ns, "d": document_id, "sk": f"k/{uuid.uuid4()}"},
+            {
+                "ns": ns,
+                "d": document_id,
+                "o": origin,
+                "sk": f"k/{uuid.uuid4()}",
+                "sup": superseded,
+            },
         )
 
 
@@ -229,3 +244,45 @@ async def test_every_documents_table_has_created_at_and_updated_at(
         assert row.data_type == "timestamp with time zone"
         assert row.is_nullable == "NO"
         assert "now()" in row.column_default
+
+
+async def _document(app_db: Database, ns: uuid.UUID) -> uuid.UUID:
+    return await _insert_document(app_db, ns, await _insert_collection(app_db, ns))
+
+
+async def test_document_file_allows_one_current_source_per_document(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    ns = world["ns_a"]
+    document_id = await _document(app_db, ns)
+    other_id = await _insert_document(app_db, ns, await _insert_collection(app_db, ns, "c2"), "d2")
+    await _insert_file(app_db, ns, document_id)
+    await _insert_file(app_db, ns, other_id)  # another document may have its own current row
+
+    with pytest.raises(IntegrityError, match="uq_document_file_namespace_id_document_id_current"):
+        await _insert_file(app_db, ns, document_id, origin="inline")
+
+
+async def test_document_file_allows_many_superseded_rows(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    ns = world["ns_a"]
+    document_id = await _document(app_db, ns)
+
+    for origin in ("inline", "upload", "fetch"):
+        await _insert_file(app_db, ns, document_id, origin=origin, superseded=True)
+    await _insert_file(app_db, ns, document_id)  # plus one current
+
+    async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
+        total = (await session.execute(text("SELECT count(*) FROM document_file"))).scalar_one()
+    assert total == 4
+
+
+async def test_document_file_rejects_unknown_origin(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    ns = world["ns_a"]
+    document_id = await _document(app_db, ns)
+
+    with pytest.raises(IntegrityError, match="ck_document_file_origin_valid"):
+        await _insert_file(app_db, ns, document_id, origin="scrape")
