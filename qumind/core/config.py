@@ -27,6 +27,9 @@ DEFAULT_CHUNK_OVERLAP_TOKENS = 64
 MIN_CHUNK_MAX_TOKENS = 32
 # Overlap may take at most this share (1/N) of a chunk, so a split always leaves room for body.
 CHUNK_OVERLAP_MAX_SHARE_DIVISOR = 4
+DEFAULT_TOPIC_WINDOW_TOKENS = 6000
+DEFAULT_TOPIC_WINDOW_OVERLAP_CHUNKS = 1
+DEFAULT_TOPIC_MAX_OUTPUT_TOKENS = 1536
 DEFAULT_MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
 DEFAULT_FILE_STORAGE_ROOT = Path("./data/files")
 DEFAULT_API_HOST = "127.0.0.1"
@@ -144,6 +147,35 @@ class ChunkingSettings(BaseModel):
         return self
 
 
+class TopicSettings(BaseModel):
+    """Topic extraction sizing (spec §6.5 step 4, plan B20).
+
+    A document whose chunks fit ``window_tokens`` is extracted in one model call. A longer one
+    is cut into windows of whole chunks that fit ``window_tokens`` (a single oversized chunk
+    gets a window of its own), each repeating the last ``window_overlap_chunks`` chunks of the
+    previous one. Tokens are counted with the gateway's conservative estimator. Environment:
+    ``QUMIND_TOPICS__<FIELD>``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    window_tokens: int = Field(
+        default=DEFAULT_TOPIC_WINDOW_TOKENS,
+        ge=1,
+        description="Max estimated source tokens per extraction call",
+    )
+    window_overlap_chunks: int = Field(
+        default=DEFAULT_TOPIC_WINDOW_OVERLAP_CHUNKS,
+        ge=0,
+        description="Chunks repeated at the start of the next window",
+    )
+    max_output_tokens: int = Field(
+        default=DEFAULT_TOPIC_MAX_OUTPUT_TOKENS,
+        ge=1,
+        description="Completion token cap for one extraction call",
+    )
+
+
 class ModelRetrySettings(BaseModel):
     """Gateway retry policy for transient model-server failures (timeouts, 429, 5xx).
 
@@ -249,6 +281,7 @@ class Settings(BaseSettings):
     )
     max_chunks_per_document: int = Field(default=DEFAULT_MAX_CHUNKS_PER_DOCUMENT, ge=1)
     chunking: ChunkingSettings = Field(default_factory=ChunkingSettings)
+    topics: TopicSettings = Field(default_factory=TopicSettings)
     max_request_body_bytes: int = Field(default=DEFAULT_MAX_REQUEST_BODY_BYTES, ge=1)
     file_storage_root: Path = Field(
         default=DEFAULT_FILE_STORAGE_ROOT,

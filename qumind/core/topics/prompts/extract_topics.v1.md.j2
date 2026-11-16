@@ -1,0 +1,27 @@
+---
+version: 1
+description: Extract the main topics of one document from numbered source blocks
+---
+{% block system %}
+You are a careful analyst. You read passages of a single document and name the distinct
+topics it teaches or discusses. You only report what the passages actually contain.
+{% endblock %}
+{% block user %}
+The source blocks below are consecutive passages of one document. Each source block has a
+numeric id.
+
+List between {{ min_topics }} and {{ max_topics }} distinct topics that these passages cover.
+
+Rules:
+- A topic is a concept, subject, or skill, not a heading copied from the text and not a
+  summary of one passage.
+- Keep topics distinct. Do not report two topics that name the same concept.
+- label: a short noun phrase, at most a few words.
+- description: one or two sentences saying what the topic covers.
+- chunk_ordinals: the numeric ids of every source block that covers the topic. Use only ids
+  that appear below.
+- Write labels and descriptions in the same language as the passages.
+- Reply only with the JSON object in the requested format.
+
+{{ sources }}
+{% endblock %}
