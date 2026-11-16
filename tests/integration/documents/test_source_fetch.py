@@ -490,3 +490,64 @@ async def test_fetched_content_is_indexed_end_to_end(
     doc = await rig.doc_row()
     assert result.outcome is IndexOutcome.INDEXED
     assert (doc["status"], doc["indexed_content_hash"]) == ("indexed", digest)
+
+
+async def test_superseding_a_pending_fetch_strips_its_url_query(fetch_rig: FetchRig) -> None:
+    rig = fetch_rig
+    await rig.put()
+    await requested(rig)
+
+    await rig.put(MARKDOWN)
+
+    fetch_rows = [r for r in await rig.file_rows() if r["origin"] == "fetch"]
+    assert [r["source_url"] for r in fetch_rows] == [f"https://{HOST}/a.md"]
+    assert fetch_rows[0]["superseded_at"] is not None
+
+
+async def test_superseding_a_failed_fetch_strips_its_url_query(fetch_rig: FetchRig) -> None:
+    rig = fetch_rig
+    await rig.put()
+    file_id = await requested(rig)
+    rig.fetcher.result = NOT_FOUND
+    await rig.run_fetch(file_id)
+
+    await rig.request("https://files.example.com/b.md?X-Signature=other-secret")
+
+    failed = [r for r in await rig.file_rows() if r["id"] == file_id]
+    assert [r["source_url"] for r in failed] == [f"https://{HOST}/a.md"]
+    current = await rig.current_file()
+    assert current["source_url"] == "https://files.example.com/b.md?X-Signature=other-secret"
+
+
+async def test_park_raises_when_the_row_cannot_be_marked_failed(
+    fetch_rig: FetchRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = fetch_rig
+    await rig.put()
+    file_id = await requested(rig)
+    rig.fetcher.result = NOT_FOUND
+
+    async def refuse(*_args: object, **_kwargs: object) -> bool:
+        return False
+
+    monkeypatch.setattr(rig.fetch._sources, "fail_fetch", refuse)
+
+    with pytest.raises(RuntimeError, match="fail_fetch"):
+        await rig.run_fetch(file_id)
+
+
+async def test_park_raises_when_the_document_cannot_be_marked_failed(
+    fetch_rig: FetchRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = fetch_rig
+    await rig.put()
+    file_id = await requested(rig)
+    rig.fetcher.result = NOT_FOUND
+
+    async def refuse(*_args: object, **_kwargs: object) -> bool:
+        return False
+
+    monkeypatch.setattr(rig.fetch._documents, "mark_fetch_failed", refuse)
+
+    with pytest.raises(RuntimeError, match="mark_fetch_failed"):
+        await rig.run_fetch(file_id)

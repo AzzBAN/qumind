@@ -14,6 +14,7 @@ from qumind.core.documents.models import (
     DocumentFileOrigin,
     DocumentFileStatus,
 )
+from qumind.core.documents.sources import strip_query
 
 
 class DocumentFileRepo:
@@ -32,15 +33,25 @@ class DocumentFileRepo:
     async def supersede_current(
         self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
     ) -> bool:
-        """Mark the current row superseded. ``False`` when the document had no current source."""
+        """Mark the current row superseded. ``False`` when the document had no current source.
+
+        A superseded fetch row is never fetched again, so its URL loses the query string (a
+        signature may live there, O19).
+        """
+        current = await self.get_current(session, namespace_id, document_id)
+        if current is None:
+            return False
+        values: dict[str, object] = {"superseded_at": func.now(), "updated_at": func.now()}
+        if current.origin == DocumentFileOrigin.FETCH and current.source_url is not None:
+            values["source_url"] = strip_query(current.source_url)
         stmt = (
             update(DocumentFile)
             .where(
                 DocumentFile.namespace_id == namespace_id,
-                DocumentFile.document_id == document_id,
+                DocumentFile.id == current.id,
                 DocumentFile.superseded_at.is_(None),
             )
-            .values(superseded_at=func.now(), updated_at=func.now())
+            .values(**values)
             .returning(DocumentFile.id)
             .execution_options(synchronize_session=False)
         )
