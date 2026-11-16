@@ -1,6 +1,7 @@
 """Ingestion domain errors. Messages and ``data`` are client-safe: never document text."""
 
 from collections.abc import Sequence
+from enum import StrEnum
 from typing import ClassVar, Literal
 
 from qumind.core.errors import QumindError
@@ -72,3 +73,63 @@ class SourceUnavailable(QumindError):  # noqa: N818  # name mirrors its stable c
 
     code: ClassVar[str] = "source_unavailable"
     default_message: ClassVar[str] = "The document source is unavailable"
+
+
+class FetchReason(StrEnum):
+    """Why a fetch failed or should be retried. A fixed vocabulary: never a host, address, or
+    exception text."""
+
+    DNS_FAILED = "dns_failed"
+    CONNECT_FAILED = "connect_failed"
+    CONNECTION_LOST = "connection_lost"
+    TIMEOUT = "timeout"
+    HTTP_STATUS = "http_status"
+    TOO_MANY_REDIRECTS = "too_many_redirects"
+    INVALID_REDIRECT = "invalid_redirect"
+    CONTENT_ENCODING = "content_encoding"
+    TLS_ERROR = "tls_error"
+    PROTOCOL_ERROR = "protocol_error"
+
+
+def _fetch_data(reason: FetchReason, http_status: int | None) -> dict[str, object]:
+    data: dict[str, object] = {"reason": reason.value}
+    if http_status is not None:
+        data["http_status"] = http_status
+    return data
+
+
+class FetchBlocked(QumindError):  # noqa: N818  # name mirrors its stable code
+    """The URL, a redirect hop, or a resolved address is not a permitted public target (D30).
+
+    Carries no reason, host, or address: which check refused it is logged, never returned.
+    """
+
+    code: ClassVar[str] = "fetch_blocked"
+    default_message: ClassVar[str] = "The URL is not allowed"
+
+
+class FetchFailed(QumindError):  # noqa: N818  # name mirrors its stable code
+    """The fetch failed in a way a retry will not fix (bad status, TLS, redirects, encoding)."""
+
+    code: ClassVar[str] = "fetch_failed"
+    default_message: ClassVar[str] = "The file could not be fetched"
+
+    def __init__(self, reason: FetchReason, *, http_status: int | None = None) -> None:
+        self.reason = reason
+        self.http_status = http_status
+        super().__init__(data=_fetch_data(reason, http_status))
+
+
+class FetchTransient(QumindError):  # noqa: N818  # name mirrors its stable code
+    """The fetch failed in a way that may succeed later (DNS, timeouts, 5xx, dropped body).
+
+    Not returned to a client as is: the fetch task parks with ``reason`` and retries.
+    """
+
+    code: ClassVar[str] = "fetch_transient"
+    default_message: ClassVar[str] = "The file could not be fetched right now"
+
+    def __init__(self, reason: FetchReason, *, http_status: int | None = None) -> None:
+        self.reason = reason
+        self.http_status = http_status
+        super().__init__(data=_fetch_data(reason, http_status))
