@@ -68,6 +68,7 @@ qumind/
 │   │   ├── jobs/                  # job model, queue, retries, idempotency, webhooks
 │   │   ├── metering/              # usage events: tokens, duration, estimated cost
 │   │   ├── db/                    # engine/session, base models, RLS helpers
+│   │   ├── net/                   # egress guard for server-side HTTP (file fetch, webhooks; D30)
 │   │   └── config.py              # pydantic-settings; all config from env
 │   ├── pipelines/
 │   │   └── assessment/            # question generation + quality gates
