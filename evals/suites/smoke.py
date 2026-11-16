@@ -1,9 +1,10 @@
 """Smoke suite: fast, deterministic, no model server. Runs in CI (P1-48) and on demand.
 
-Today it measures chunking only, per chunker and per language. P1-24 adds the real chunker
-to ``CHUNKERS`` (next to the reference floor) and re-saves ``evals/baselines/smoke.json``.
-P1-47 adds retrieval metrics (coverage evenness, targeted recall, topic-merge purity) over
-the fakes in ``tests.fakes``, gated on ``context.models``.
+Today it measures chunking only, per chunker and per language: the engine's structure-aware
+chunker (P1-24, default ``ChunkingSettings``) next to the structure-blind reference floor.
+Token counts use the eval instrument (``evals.tokens``), not the chunker's own counter.
+P1-47 adds retrieval metrics (coverage evenness, targeted recall, topic-merge purity) over the
+fakes in ``tests.fakes``, gated on ``context.models``.
 """
 
 from collections.abc import Sequence
@@ -15,6 +16,9 @@ from evals.reference_chunkers import fixed_word_windows
 from evals.schema import Measurement
 from evals.suite import Suite, SuiteContext
 from evals.tokens import heuristic_token_count
+from qumind.core.config import DEFAULT_MAX_CHUNKS_PER_DOCUMENT, ChunkingSettings
+from qumind.core.ingestion.chunker import StructureAwareChunker
+from qumind.core.ingestion.parsers import ParsedDocument
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,7 +27,22 @@ class NamedChunker:
     chunker: Chunker
 
 
-CHUNKERS: tuple[NamedChunker, ...] = (NamedChunker("fixed_window_reference", fixed_word_windows()),)
+def structure_aware_chunker(settings: ChunkingSettings | None = None) -> Chunker:
+    """The engine's chunker with the default (or given) settings, as chunk texts."""
+    chunker = StructureAwareChunker(
+        settings or ChunkingSettings(), max_chunks=DEFAULT_MAX_CHUNKS_PER_DOCUMENT
+    )
+
+    def chunk(document: ParsedDocument, /) -> list[str]:
+        return [chunk.text for chunk in chunker.chunk(document)]
+
+    return chunk
+
+
+CHUNKERS: tuple[NamedChunker, ...] = (
+    NamedChunker("structure_aware", structure_aware_chunker()),
+    NamedChunker("fixed_window_reference", fixed_word_windows()),
+)
 
 
 async def run_smoke(context: SuiteContext) -> Sequence[Measurement]:
