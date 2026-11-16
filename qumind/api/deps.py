@@ -79,6 +79,15 @@ class DocumentOperations(Protocol):
         content_type: str,
     ) -> DocumentUpsertResult: ...
 
+    async def request_fetch(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        url: str,
+    ) -> DocumentUpsertResult: ...
+
     async def delete_document(
         self,
         client_app_id: uuid.UUID,

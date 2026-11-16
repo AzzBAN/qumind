@@ -80,6 +80,16 @@ class _Unused:
     ) -> DocumentUpsertResult:
         raise NotImplementedError
 
+    async def request_fetch(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        url: str,
+    ) -> DocumentUpsertResult:
+        raise NotImplementedError
+
     async def delete_document(
         self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str, document_key: str
     ) -> None:

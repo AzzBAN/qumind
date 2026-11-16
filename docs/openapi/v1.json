@@ -155,7 +155,7 @@
           },
           "outcome": {
             "$ref": "#/components/schemas/DocumentOutcome",
-            "description": "What the request did: `created`, `content_changed`, `reindex_queued`, `metadata_changed`, `unchanged`, or `stale_ignored`. Extensible: clients must tolerate values they do not know",
+            "description": "What the request did: `created`, `content_changed`, `reindex_queued`, `metadata_changed`, `unchanged`, `stale_ignored`, or `fetch_queued` (a URL fetch was queued). Extensible: new values may be added, so clients must tolerate values they do not know",
             "examples": [
               "created"
             ]
@@ -336,6 +336,25 @@
           "server_time"
         ],
         "title": "ErrorEnvelope",
+        "type": "object"
+      },
+      "FetchFileRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "description": "HTTPS URL of the file to fetch. It may carry a signature in its query string; it is stored for the fetch and never returned",
+            "examples": [
+              "https://files.example.com/handbook.pdf?X-Signature=abc123"
+            ],
+            "maxLength": 2048,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "FetchFileRequest",
         "type": "object"
       },
       "JsonValue": {},
@@ -1349,6 +1368,156 @@
           }
         ],
         "summary": "Upload a file as a document's content",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/v1/namespaces/{namespace}/collections/{collection}/documents/{document}/files/fetch": {
+      "post": {
+        "description": "Makes an HTTPS URL the document's content source, replacing the current one. Qumind downloads the file once, in the background, with the same parsers and size limit as an upload; this request only validates the URL and queues the download. The document must already exist (create it with `PUT` and no `content`). It becomes `pending` and the previously indexed version keeps being served until the new one is indexed. Posting the same URL again while its fetch is still pending queues nothing new.\n\n**Outcome.** `fetch_queued`. The `outcome` values are extensible: clients must tolerate values they do not know.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). Frozen namespaces still accept fetches; a namespace being deleted is `404`, like on any route.\n\n**Side effects.** Stores the URL on a pending source record and queues the fetch task after commit. The URL is never returned, logged, or put in an error; its query string is dropped once the file is stored. Nothing is downloaded during this request, so unreachable hosts are not reported here.\n\n**Failures that appear later.** If the download fails, the document becomes `failed` and `index_error.code` is `fetch_blocked` (the URL or a redirect resolved to a disallowed target), `fetch_failed` (with `data.reason` such as `http_status`, `too_many_redirects`, `invalid_redirect`, `content_encoding`, `tls_error`, `protocol_error`, or `dns_failed`, `connect_failed`, `connection_lost`, `timeout` after retries, and `data.http_status` when relevant), `file_too_large`, `empty_file`, or `unsupported_media_type`. Sending the same document `PUT` without `content` queues the fetch again.\n\n**Errors.** `400 malformed_request`, `401 invalid_api_key`, `404 namespace_not_found`, `collection_not_found` or `document_not_found`, `413 payload_too_large`, `422 validation_error` or `invalid_fetch_url`.",
+        "operationId": "fetch_file_v1_namespaces__namespace__collections__collection__documents__document__files_fetch_post",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "collection",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Collection",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "document",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Document",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchFileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentPutResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`malformed_request`: the request body is not parseable JSON"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_not_found` (no such namespace for this client app, including other client apps' namespaces and namespaces being deleted), `collection_not_found`, or `document_not_found`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_error` (the `url` field is missing, over 2048 characters, or an unknown field was sent) or `invalid_fetch_url` (the URL can never be fetched: not HTTPS, has credentials, names a local or private address, or uses a port that is not allowed)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Fetch a file from a URL as a document's content",
         "tags": [
           "documents"
         ]
