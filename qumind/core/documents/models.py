@@ -76,6 +76,12 @@ class Collection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 
 class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A unit of content in one collection.
+
+    ``collection_id`` is immutable: documents never move between collections (no code path
+    updates it), which is what keeps the denormalized ``chunk.collection_id`` correct.
+    """
+
     __tablename__ = "document"
     __table_args__ = (
         ForeignKeyConstraint(
@@ -90,6 +96,10 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="uq_document_namespace_id_collection_id_external_key",
         ),
         UniqueConstraint("namespace_id", "id", name="uq_document_namespace_id_id"),
+        # FK target for chunk, so chunk.collection_id always equals its document's collection.
+        UniqueConstraint(
+            "namespace_id", "collection_id", "id", name="uq_document_namespace_id_collection_id_id"
+        ),
         CheckConstraint("external_key <> ''", name="external_key_non_empty"),
         CheckConstraint("status IN ('pending', 'indexed', 'failed')", name="status_valid"),
         CheckConstraint("jsonb_typeof(path) = 'array'", name="path_is_array"),
@@ -202,20 +212,15 @@ class Chunk(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     ``content_hash`` is the source version the chunk came from (B17): old and new sets for a
     document coexist, and retrieval serves only chunks whose ``content_hash`` equals
-    ``document.indexed_content_hash``. ``collection_id`` is denormalized from the document so
-    vector search filters namespace and collection on this row.
+    ``document.indexed_content_hash``. ``collection_id`` is denormalized from the document (a
+    composite FK enforces equality) so vector search filters namespace and collection here.
     """
 
     __tablename__ = "chunk"
     __table_args__ = (
         ForeignKeyConstraint(
-            ["namespace_id", "collection_id"],
-            ["collection.namespace_id", "collection.id"],
-            ondelete="CASCADE",
-        ),
-        ForeignKeyConstraint(
-            ["namespace_id", "document_id"],
-            ["document.namespace_id", "document.id"],
+            ["namespace_id", "collection_id", "document_id"],
+            ["document.namespace_id", "document.collection_id", "document.id"],
             ondelete="CASCADE",
         ),
         UniqueConstraint(

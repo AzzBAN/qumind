@@ -221,6 +221,31 @@ async def test_chunk_cannot_reference_document_or_collection_of_another_namespac
         await _insert_chunk(app_db, ns_b, c_a, d_b)
 
 
+async def test_chunk_collection_must_match_its_documents_collection(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    ns = world["ns_a"]
+    _, d1 = await _collection_and_document(app_db, ns, "one")
+    c2, _ = await _collection_and_document(app_db, ns, "two")
+
+    with pytest.raises(IntegrityError):
+        await _insert_chunk(app_db, ns, c2, d1)
+
+
+async def test_deleting_collection_removes_its_chunks(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    ns = world["ns_a"]
+    c, d = await _collection_and_document(app_db, ns)
+    await _insert_chunk(app_db, ns, c, d)
+
+    async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
+        await session.execute(text("DELETE FROM collection WHERE id = :i"), {"i": c})
+        left = (await session.execute(text("SELECT count(*) FROM chunk"))).scalar_one()
+
+    assert left == 0
+
+
 async def test_old_and_new_content_versions_coexist_with_same_ordinal(
     app_db: Database, world: dict[str, uuid.UUID]
 ) -> None:

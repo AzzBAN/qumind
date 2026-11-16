@@ -9,12 +9,14 @@ Spec §6.3 (A3, B3, B17, B19, O1), plan P1-25.
 * ``chunk`` is namespaced: ``namespace_id NOT NULL`` (FK ``ON DELETE RESTRICT``, per the
   purge convention), RLS ENABLE + FORCE, and a policy on
   ``NULLIF(current_setting('app.namespace_id', true), '')::uuid`` (fails closed when unset).
-* ``(namespace_id, document_id)`` and ``(namespace_id, collection_id)`` are composite FKs to
-  the parents' ``UNIQUE (namespace_id, id)``, so a chunk can never point at another
-  namespace's document or collection. Both cascade (deleting a document or collection
-  hard-deletes its chunks, spec §6.3). ``collection_id`` is denormalized from the document so
-  vector search filters namespace and collection on the chunk row itself; keeping it equal
-  to the document's collection is the indexing service's job.
+* One composite FK ``(namespace_id, collection_id, document_id)`` references
+  ``document (namespace_id, collection_id, id)`` (backed by 0004's
+  ``UNIQUE (namespace_id, collection_id, id)``). A chunk can therefore never point at another
+  namespace's document, nor carry a ``collection_id`` that differs from its document's, so the
+  collection allow-list filter on ``chunk`` is trustworthy. It cascades: deleting a document
+  hard-deletes its chunks, and deleting a collection does too via its documents (spec §6.3).
+  ``collection_id`` is denormalized so vector search filters namespace and collection on the
+  chunk row itself; documents never move between collections, so it cannot go stale.
 * Versioning (B17). ``content_hash`` is the hash of the source version the chunk came from.
   Old and new chunk sets for one document coexist: ``UNIQUE (namespace_id, document_id,
   content_hash, ordinal)``. Retrieval serves only chunks whose ``content_hash`` equals
@@ -69,12 +71,9 @@ def upgrade() -> None:
             CONSTRAINT pk_chunk PRIMARY KEY (id),
             CONSTRAINT fk_chunk_namespace_id_namespace
                 FOREIGN KEY (namespace_id) REFERENCES namespace (id) ON DELETE RESTRICT,
-            CONSTRAINT fk_chunk_namespace_id_collection
-                FOREIGN KEY (namespace_id, collection_id)
-                REFERENCES collection (namespace_id, id) ON DELETE CASCADE,
-            CONSTRAINT fk_chunk_namespace_id_document
-                FOREIGN KEY (namespace_id, document_id)
-                REFERENCES document (namespace_id, id) ON DELETE CASCADE,
+            CONSTRAINT fk_chunk_namespace_id_collection_id_document_id_document
+                FOREIGN KEY (namespace_id, collection_id, document_id)
+                REFERENCES document (namespace_id, collection_id, id) ON DELETE CASCADE,
             CONSTRAINT uq_chunk_namespace_id_document_id_content_hash_ordinal
                 UNIQUE (namespace_id, document_id, content_hash, ordinal),
             CONSTRAINT uq_chunk_namespace_id_id UNIQUE (namespace_id, id),

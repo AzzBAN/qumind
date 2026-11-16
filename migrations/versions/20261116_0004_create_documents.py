@@ -91,6 +91,8 @@ def upgrade() -> None:
             CONSTRAINT uq_document_namespace_id_collection_id_external_key
                 UNIQUE (namespace_id, collection_id, external_key),
             CONSTRAINT uq_document_namespace_id_id UNIQUE (namespace_id, id),
+            CONSTRAINT uq_document_namespace_id_collection_id_id
+                UNIQUE (namespace_id, collection_id, id),
             CONSTRAINT ck_document_external_key_non_empty CHECK (external_key <> ''),
             CONSTRAINT ck_document_status_valid
                 CHECK (status IN ('pending', 'indexed', 'failed')),
