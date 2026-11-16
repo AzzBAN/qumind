@@ -6,8 +6,25 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from qumind.core.documents.models import Collection, Document, DocumentStatus, StorageDeletion
+from qumind.core.documents.models import (
+    Collection,
+    Document,
+    DocumentFile,
+    DocumentFileOrigin,
+    DocumentFileStatus,
+    DocumentStatus,
+    StorageDeletion,
+)
 from qumind.core.documents.schemas import DocumentChanges
+from tests.fakes.file_store import FakeFileStore
+
+__all__ = [
+    "FakeCollections",
+    "FakeDeletions",
+    "FakeDocuments",
+    "FakeFileStore",
+    "FakeFiles",
+]
 
 
 class FakeCollections:
@@ -21,6 +38,7 @@ class FakeCollections:
         external_key: str,
         *,
         title: str | None,
+        clear_title: bool = False,
         metadata: dict[str, Any] | None,
     ) -> Collection:
         row = await self.get_by_key(session, namespace_id, external_key)
@@ -39,6 +57,8 @@ class FakeCollections:
             return row
         if title is not None:
             row.title = title
+        elif clear_title:
+            row.title = None
         if metadata is not None:
             row.metadata_ = metadata
         return row
@@ -137,6 +157,8 @@ class FakeDocuments:
             row.path = changes.path
         if changes.title is not None:
             row.title = changes.title
+        elif changes.clear_title:
+            row.title = None
         if changes.metadata is not None:
             row.metadata_ = changes.metadata
         if changes.source_updated_at is not None:
@@ -172,6 +194,68 @@ class FakeDeletions:
             attempts=0,
             next_attempt_at=datetime.now(UTC),
             last_error=None,
+        )
+        self.rows.append(row)
+        return row
+
+
+class FakeFiles:
+    """In-memory ``DocumentFileStore``; ``events`` is shared with the other fakes for ordering."""
+
+    def __init__(self, events: list[str] | None = None) -> None:
+        self.rows: list[DocumentFile] = []
+        self.events = events if events is not None else []
+
+    async def get_current(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> DocumentFile | None:
+        return next(
+            (
+                r
+                for r in self.rows
+                if r.namespace_id == namespace_id
+                and r.document_id == document_id
+                and r.superseded_at is None
+            ),
+            None,
+        )
+
+    async def supersede_current(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> bool:
+        row = await self.get_current(session, namespace_id, document_id)
+        if row is None:
+            return False
+        self.events.append("supersede")
+        row.superseded_at = datetime.now(UTC)
+        return True
+
+    async def insert(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        file_id: uuid.UUID,
+        origin: DocumentFileOrigin,
+        storage_key: str,
+        mime_type: str,
+        size_bytes: int,
+        content_hash: str,
+        status: DocumentFileStatus = DocumentFileStatus.STORED,
+    ) -> DocumentFile:
+        self.events.append("insert_file")
+        row = DocumentFile(
+            id=file_id,
+            namespace_id=namespace_id,
+            document_id=document_id,
+            origin=origin.value,
+            storage_key=storage_key,
+            mime_type=mime_type,
+            size_bytes=size_bytes,
+            content_hash=content_hash,
+            status=status.value,
+            superseded_at=None,
         )
         self.rows.append(row)
         return row

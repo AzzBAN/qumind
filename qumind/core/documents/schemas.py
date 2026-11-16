@@ -4,11 +4,22 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from qumind.core.documents.models import Collection, Document, DocumentStatus, StorageDeletion
+
+type ContentType = Literal["text/markdown", "text/plain"]
+DEFAULT_CONTENT_TYPE: ContentType = "text/markdown"
+
+
+def _reject_explicit_null(model: BaseModel, fields: tuple[str, ...]) -> None:
+    """D27: an explicit ``null`` for these fields is a value error (422), not 'omitted'."""
+    for name in fields:
+        if name in model.model_fields_set and getattr(model, name) is None:
+            msg = f"{name} must not be null; omit it to leave it unchanged"
+            raise ValueError(msg)
 
 
 class DocumentOutcome(StrEnum):
@@ -31,12 +42,21 @@ class PathSegment(BaseModel):
 
 
 class CollectionUpsert(BaseModel):
-    """Omitted (``None``) fields leave the stored value unchanged."""
+    """Omitted fields leave the stored value unchanged; an explicit ``title: null`` clears it."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str | None = Field(default=None, description="Display title", examples=["Handbook"])
     metadata: dict[str, JsonValue] | None = Field(default=None, description="Free-form metadata")
+
+    @model_validator(mode="after")
+    def _no_null_metadata(self) -> "CollectionUpsert":
+        _reject_explicit_null(self, ("metadata",))
+        return self
+
+    @property
+    def clears_title(self) -> bool:
+        return "title" in self.model_fields_set and self.title is None
 
 
 class CollectionRead(BaseModel):
@@ -62,7 +82,11 @@ class CollectionRead(BaseModel):
 
 
 class DocumentUpsert(BaseModel):
-    """``None`` means omitted: that part of the document is left as it is (spec §6.4 rule 5)."""
+    """Omitted fields are left as they are (spec §6.4 rule 5, D27).
+
+    An explicit ``title: null`` clears the title; explicit ``null`` for ``content``, ``path`` or
+    ``metadata`` is rejected.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -75,6 +99,20 @@ class DocumentUpsert(BaseModel):
     source_updated_at: AwareDatetime | None = Field(
         default=None, description="Source modification time; older than stored is ignored"
     )
+    content_type: ContentType = Field(
+        default=DEFAULT_CONTENT_TYPE,
+        description="Parser for inline content; not part of the content hash",
+        examples=["text/markdown"],
+    )
+
+    @model_validator(mode="after")
+    def _no_null_content_path_metadata(self) -> "DocumentUpsert":
+        _reject_explicit_null(self, ("content", "path", "metadata"))
+        return self
+
+    @property
+    def clears_title(self) -> bool:
+        return "title" in self.model_fields_set and self.title is None
 
 
 class DocumentRead(BaseModel):
@@ -133,6 +171,7 @@ class DocumentChanges:
 
     path: list[dict[str, Any]] | None = None
     title: str | None = None
+    clear_title: bool = False  # title -> NULL (``title=None`` alone means leave alone)
     metadata: dict[str, Any] | None = None
     source_updated_at: datetime | None = None
     content_hash: str | None = None
@@ -143,6 +182,7 @@ class DocumentChanges:
         return (
             self.path is None
             and self.title is None
+            and not self.clear_title
             and self.metadata is None
             and self.source_updated_at is None
             and self.content_hash is None

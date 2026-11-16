@@ -6,12 +6,18 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
 from qumind.core.documents.errors import CollectionNotFound, DocumentNotFound
-from qumind.core.documents.models import DocumentStatus
-from qumind.core.documents.repo import CollectionRepo, DocumentRepo, StorageDeletionRepo
+from qumind.core.documents.models import DocumentFileOrigin, DocumentStatus
+from qumind.core.documents.repo import (
+    CollectionRepo,
+    DocumentFileRepo,
+    DocumentRepo,
+    StorageDeletionRepo,
+)
 from qumind.core.documents.schemas import (
     CollectionUpsert,
     DocumentChanges,
@@ -21,6 +27,7 @@ from qumind.core.documents.schemas import (
 from qumind.core.documents.service import DocumentService
 from qumind.core.documents.storage import storage_prefix
 from qumind.core.tenancy.errors import NamespacePurging
+from tests.fakes.file_store import FakeFileStore
 from tests.integration.conftest import DbUrls
 from tests.integration.seeding import (
     owner_engine,
@@ -31,10 +38,12 @@ from tests.integration.seeding import (
 
 pytestmark = pytest.mark.integration
 
-SVC = DocumentService(max_document_bytes=1000)
+STORE = FakeFileStore()
+SVC = DocumentService(max_document_bytes=1000, file_store=STORE)
 COLLECTIONS = CollectionRepo()
 DOCUMENTS = DocumentRepo()
 DELETIONS = StorageDeletionRepo()
+FILES = DocumentFileRepo()
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +73,14 @@ async def _put(
     async with db.unit_of_work(w.ctx(ns)) as s:
         await SVC.upsert_collection(s, ns, "c", CollectionUpsert())
         result = await SVC.upsert_document(
-            s, ns, "c", "d", DocumentUpsert.model_validate({"content": content, **kw})
+            s,
+            w.app,
+            ns,
+            "c",
+            "d",
+            DocumentUpsert.model_validate(
+                dict(kw) if content is None else {"content": content, **kw}
+            ),
         )
     return result.outcome
 
@@ -133,8 +149,8 @@ async def test_delete_collection_hard_deletes_documents_and_files(
         await s.execute(
             text(
                 "INSERT INTO document_file (namespace_id, document_id, origin, storage_key, "
-                "mime_type, size_bytes, content_hash) "
-                "SELECT namespace_id, id, 'upload', 'k/1', 'text/plain', 1, 'h' "
+                "mime_type, size_bytes, content_hash, superseded_at) "
+                "SELECT namespace_id, id, 'upload', 'k/1', 'text/plain', 1, 'h', now() "
                 "FROM document"
             )
         )
@@ -212,7 +228,9 @@ async def test_missing_collection_and_document_are_not_found(
 ) -> None:
     async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
         with pytest.raises(CollectionNotFound):
-            await SVC.upsert_document(s, world.ns_a, "nope", "d", DocumentUpsert(content="x"))
+            await SVC.upsert_document(
+                s, world.app, world.ns_a, "nope", "d", DocumentUpsert(content="x")
+            )
         await SVC.upsert_collection(s, world.ns_a, "c", CollectionUpsert())
         with pytest.raises(DocumentNotFound):
             await SVC.delete_document(s, world.app, world.ns_a, "c", "nope")
@@ -229,7 +247,9 @@ async def test_concurrent_creates_of_same_document_both_succeed(
     async def put() -> DocumentOutcome:
         async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
             return (
-                await SVC.upsert_document(s, world.ns_a, "c", "d", DocumentUpsert(content="same"))
+                await SVC.upsert_document(
+                    s, world.app, world.ns_a, "c", "d", DocumentUpsert(content="same")
+                )
             ).outcome
 
     outcomes = await asyncio.gather(put(), put())
@@ -344,3 +364,149 @@ async def test_storage_deletion_failure_bumps_attempts_and_delete_removes(
         assert (failed.attempts, failed.last_error, failed.next_attempt_at) == (1, "disk", later)
         assert await DELETIONS.delete(s, world.ns_a, row.id) is True
         assert await DELETIONS.get(s, world.ns_a, row.id) is None
+
+
+# --- inline content source (D25, D26) and DocumentFileRepo -----------------------------------
+
+
+async def _doc_id(db: Database, w: World, ns: uuid.UUID) -> uuid.UUID:
+    async with db.unit_of_work(w.ctx(ns)) as s:
+        col = await COLLECTIONS.get_by_key(s, ns, "c")
+        assert col is not None
+        doc = await DOCUMENTS.get_by_key(s, ns, col.id, "d")
+        assert doc is not None
+        return doc.id
+
+
+async def test_inline_put_persists_one_current_source_and_keeps_replaced_ones(
+    app_db: Database, world: World
+) -> None:
+    await _put(app_db, world, world.ns_a, "hello")
+    await _put(app_db, world, world.ns_a, "changed")
+    doc_id = await _doc_id(app_db, world, world.ns_a)
+
+    async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
+        files = await FILES.list_for_document(s, world.ns_a, doc_id)
+        current = await FILES.get_current(s, world.ns_a, doc_id)
+        doc_hash = (await s.execute(text("SELECT content_hash FROM document"))).scalar_one()
+
+    assert len(files) == 2
+    assert [f.superseded_at is None for f in files] == [False, True]
+    assert current is not None
+    assert current.id == files[-1].id
+    assert current.origin == DocumentFileOrigin.INLINE
+    assert current.content_hash == doc_hash
+    assert await STORE.get(current.storage_key) == b"changed"
+    assert await STORE.get(files[0].storage_key) == b"hello"
+
+
+async def test_one_current_source_invariant_rejects_second_current_row(
+    app_db: Database, world: World
+) -> None:
+    await _put(app_db, world, world.ns_a, "hello")
+    doc_id = await _doc_id(app_db, world, world.ns_a)
+
+    async def insert_second_current() -> None:
+        async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
+            await FILES.insert(
+                s,
+                world.ns_a,
+                doc_id,
+                file_id=uuid.uuid4(),
+                origin=DocumentFileOrigin.UPLOAD,
+                storage_key="k/second",
+                mime_type="text/plain",
+                size_bytes=1,
+                content_hash="h",
+            )
+
+    with pytest.raises(IntegrityError):
+        await insert_second_current()
+
+
+async def test_failed_commit_rolls_back_rows_and_leaves_unreferenced_object(
+    app_db: Database, world: World
+) -> None:
+    class Boom(Exception):  # noqa: N818
+        pass
+
+    async def put_then_fail() -> None:
+        async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
+            await SVC.upsert_collection(s, world.ns_a, "c", CollectionUpsert())
+            await SVC.upsert_document(
+                s, world.app, world.ns_a, "c", "d", DocumentUpsert(content="orphan")
+            )
+            raise Boom
+
+    before = set(STORE.objects)
+    with pytest.raises(Boom):
+        await put_then_fail()
+
+    leaked = set(STORE.objects) - before
+    assert await _count(app_db, world.ns_a, "document") == 0
+    assert await _count(app_db, world.ns_a, "document_file") == 0
+    assert len(leaked) == 1
+
+
+async def test_explicit_null_title_clears_title_in_database(app_db: Database, world: World) -> None:
+    await _put(app_db, world, world.ns_a, "hello", title="T")
+
+    async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
+        await SVC.upsert_document(
+            s,
+            world.app,
+            world.ns_a,
+            "c",
+            "d",
+            DocumentUpsert.model_validate({"title": None}),
+        )
+        await SVC.upsert_collection(
+            s, world.ns_a, "c", CollectionUpsert.model_validate({"title": None})
+        )
+
+    async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
+        titles = (await s.execute(text("SELECT title FROM document"))).scalars().all()
+        col_titles = (await s.execute(text("SELECT title FROM collection"))).scalars().all()
+    assert titles == [None]
+    assert col_titles == [None]
+
+
+async def _seed_b_file(app_db: Database, w: World) -> uuid.UUID:
+    await _put(app_db, w, w.ns_b, "hello")
+    return await _doc_id(app_db, w, w.ns_b)
+
+
+async def test_document_file_repo_isolation_read_update_delete(
+    app_db: Database, world: World
+) -> None:
+    doc_b = await _seed_b_file(app_db, world)
+
+    async with app_db.unit_of_work(world.ctx(world.ns_b)) as s:
+        # explicit filter alone (RLS context is B, arguments say A)
+        assert await FILES.get_current(s, world.ns_a, doc_b) is None
+        assert await FILES.list_for_document(s, world.ns_a, doc_b) == []
+        assert await FILES.supersede_current(s, world.ns_a, doc_b) is False
+        # deleting B's document through A's namespace id must not cascade into B's files
+        assert await DOCUMENTS.delete(s, world.ns_a, doc_b) is False
+    async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
+        # RLS alone hides the rows from context A even when arguments name B
+        assert await FILES.get_current(s, world.ns_b, doc_b) is None
+        assert await FILES.list_for_document(s, world.ns_b, doc_b) == []
+        assert await FILES.supersede_current(s, world.ns_b, doc_b) is False
+        assert await DOCUMENTS.delete(s, world.ns_b, doc_b) is False
+    async with app_db.unit_of_work(world.ctx(world.ns_b)) as s:
+        current = await FILES.get_current(s, world.ns_b, doc_b)
+    assert current is not None
+    assert current.superseded_at is None
+
+
+async def test_document_file_repo_supersede_then_insert_swaps_current(
+    app_db: Database, world: World
+) -> None:
+    await _put(app_db, world, world.ns_a, "hello")
+    doc_id = await _doc_id(app_db, world, world.ns_a)
+
+    async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
+        assert await FILES.supersede_current(s, world.ns_a, doc_id) is True
+        assert await FILES.get_current(s, world.ns_a, doc_id) is None
+        assert await FILES.supersede_current(s, world.ns_a, doc_id) is False
