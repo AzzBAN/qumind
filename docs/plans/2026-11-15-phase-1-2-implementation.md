@@ -11,7 +11,7 @@
 | M1.1 Foundation | P1-00 to P1-05 | Done. Pushed on `feat/scaffold` (PR #1, CI green). |
 | M1.2 Database and control plane | P1-06 to P1-13 | **Done** (namespace routes, OpenAPI snapshot, `qumind-api` entry point, admin CLI). Commits after `00919a0` are not pushed yet. |
 | M1.3 Gateway and metering | P1-14 to P1-19 | **Done** (fakes, gateway, `usage_event` ledger, structured output with repair, prompt loader, metering service). Not pushed yet. |
-| M1.4 onward | P1-20 and later | Not started. Next: M1.4 (documents and ingestion); O1 (embedder and dimension) and O3 (PDF library) must be decided first. |
+| M1.4 onward | P1-20 and later | Not started. Next: M1.4 (documents and ingestion), starting at P1-20. O1 (embedder: Qwen3-Embedding-0.6B, 1024) and O3 (PDF: pypdfium2) are decided. |
 
 Verified at P1-11: GATE green (144 unit tests); integration 68 passed; combined coverage 94%. The real DB, Redis, and model-server readiness probes in `qumind/api/health.py` have no tests against live services yet.
 
@@ -38,7 +38,7 @@ Architect suggestions deferred (not blocking):
 - S3: group `create_app` collaborators into a frozen dataclass, and add one shared core helper for "resolve under client-app context, then open a unit of work with the write fence" before P1-21.
 - S4: add `429` with `Retry-After` to route `responses=` in P1-45.
 
-Still open: O1, O2, O3, O8 (O1 and O3 block M1.4; O2 and O8 block Phase 2b).
+Still open: O2, O8 (block Phase 2b), and the non-embedder parts of O1. O3 is decided (pypdfium2) and the O1 embedder is decided (Qwen3-Embedding-0.6B, 1024 dimensions), so M1.4 is unblocked.
 
 ---
 
@@ -135,9 +135,9 @@ Still open: O1, O2, O3, O8 (O1 and O3 block M1.4; O2 and O8 block Phase 2b).
 
 | # | Decision | Blocks | Architect's note |
 |---|---|---|---|
-| **O1** | Final local models and hardware per role (spec §9). | Phase 2b sign-off, and B3 (embedding dimension) before migration 0005 merges. | Need at least a confirmed **embedder** and its dimension before task P1-25. |
+| **O1** | Final local models and hardware per role (spec §9). | Phase 2b sign-off, and B3 (embedding dimension) before migration 0005 merges. | **Partly decided 2026-11-16 (owner):** the embedder is **Qwen3-Embedding-0.6B at 1024 dimensions** (confirms B3), which unblocks P1-25. The other roles and the hardware stay open; production embedder can be re-compared with bge-m3 on Indonesian evals (changing it later means a re-embed). |
 | **O2** | Quality thresholds for "use without human review" (answer-key correctness, grounding-gate recall on bad keys, max duplicate rate, Indonesian parity). | Phase 2b exit. | The spec names metrics but no targets. Suggested starting point: ≥ 98% answer-key correctness on surviving questions, ≥ 95% grounding-gate recall on seeded bad keys, ≤ 2% duplicates, with Indonesian within 2 points of English. |
-| **O3** | PDF library licence: accept AGPL PyMuPDF, buy its commercial licence, or use pypdfium2 (recommended). | P1-23. | |
+| **O3** | PDF library licence: accept AGPL PyMuPDF, buy its commercial licence, or use pypdfium2 (recommended). | P1-23. | **Decided 2026-11-16 (owner): pypdfium2** (B2 stands). |
 | **O4** (approved 2026-11-15, plan default) | Freeze semantics: do already-queued or running jobs finish or fail when a namespace is frozen? Is ingestion allowed on a frozen namespace? | P1-09, P1-40. | Default if not decided: accepted jobs run to completion, new jobs get `409`, ingestion stays allowed. |
 | **O5** (approved 2026-11-15, plan default) | Data retention: how long to keep job `input`/`output` (generated questions), `usage_event`, `webhook_delivery`, and original files after indexing. | P1-38, P1-44. | Plan default: keep until namespace purge. No TTL job in Phase 1. Clarified by D18: files are deleted with their document or collection; usage rows survive (D20). Replaced files are kept the same way (D21). |
 | **O6** (approved 2026-11-15, plan default) | Whether reported job `usage` includes failed attempts. | P1-17, P1-43. | Recommendation: report all attempts (true cost) with a per-attempt breakdown. This is metering, not billing. |
