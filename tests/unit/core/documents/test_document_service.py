@@ -38,6 +38,7 @@ from tests.unit.core.documents.fake_stores import (
     FakeDocuments,
     FakeFiles,
     FakeFileStore,
+    FakeTopicDetacher,
 )
 
 NS = uuid.uuid4()
@@ -50,11 +51,12 @@ MAX_FILE_BYTES = 400
 
 class Harness:
     def __init__(self) -> None:
-        self.collections = FakeCollections()
-        self.documents = FakeDocuments()
-        self.deletions = FakeDeletions()
-        self.fenced: list[uuid.UUID] = []
         self.events: list[str] = []
+        self.collections = FakeCollections()
+        self.documents = FakeDocuments(self.events)
+        self.deletions = FakeDeletions()
+        self.topics = FakeTopicDetacher(self.events)
+        self.fenced: list[uuid.UUID] = []
         self.files = FakeFiles(self.events)
         self.store = FakeFileStore(self.events)
         self.service = DocumentService(
@@ -65,6 +67,7 @@ class Harness:
             files=self.files,
             file_store=self.store,
             deletions=self.deletions,
+            topics=self.topics,
             fence=self._fence,
         )
 
@@ -325,6 +328,28 @@ async def test_delete_document_writes_one_storage_deletion_for_document_prefix(
     assert h.documents.rows == {}
     assert deletion.storage_prefix == storage_prefix(APP, NS, doc.collection_id, doc.id)
     assert len(h.deletions.rows) == 1
+
+
+async def test_delete_document_detaches_topics_after_document_lock_before_delete(
+    h: Harness,
+) -> None:
+    await h.put("hello")
+    doc = h.only_doc()
+    h.events.clear()
+
+    await h.service.delete_document(SESSION, APP, NS, "c", "d")
+
+    assert h.topics.calls == [(doc.collection_id, doc.id)]
+    assert h.events == ["fence", "document_lock", "detach_topics"]
+
+
+async def test_delete_missing_document_detaches_nothing(h: Harness) -> None:
+    await h.put("hello")
+
+    with pytest.raises(DocumentNotFound):
+        await h.service.delete_document(SESSION, APP, NS, "c", "missing")
+
+    assert h.topics.calls == []
 
 
 async def test_delete_missing_document_writes_no_outbox_row(h: Harness) -> None:

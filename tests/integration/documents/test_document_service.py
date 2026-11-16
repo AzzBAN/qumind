@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from qumind.core.config import TopicSettings
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
 from qumind.core.documents.errors import CollectionNotFound, DocumentNotFound
@@ -27,6 +28,7 @@ from qumind.core.documents.schemas import (
 from qumind.core.documents.service import DocumentService
 from qumind.core.documents.storage import storage_prefix
 from qumind.core.tenancy.errors import NamespacePurging
+from qumind.core.topics.service import TopicService
 from tests.fakes.file_store import FakeFileStore
 from tests.integration.conftest import DbUrls
 from tests.integration.seeding import (
@@ -39,7 +41,12 @@ from tests.integration.seeding import (
 pytestmark = pytest.mark.integration
 
 STORE = FakeFileStore()
-SVC = DocumentService(max_document_bytes=1000, max_file_bytes=1000, file_store=STORE)
+SVC = DocumentService(
+    topics=TopicService(TopicSettings()),
+    max_document_bytes=1000,
+    max_file_bytes=1000,
+    file_store=STORE,
+)
 COLLECTIONS = CollectionRepo()
 DOCUMENTS = DocumentRepo()
 DELETIONS = StorageDeletionRepo()

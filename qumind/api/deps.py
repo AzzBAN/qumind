@@ -15,7 +15,9 @@ from qumind.core.documents.schemas import (
     DocumentUpsert,
     DocumentUpsertResult,
 )
+from qumind.core.ingestion.reads import CollectionStatusRead
 from qumind.core.tenancy.schemas import NamespaceRead
+from qumind.core.topics.listing import DEFAULT_PAGE_SIZE, TopicPage
 
 _bearer = HTTPBearer(auto_error=False, description="Client app API key")
 
@@ -95,6 +97,29 @@ class DocumentOperations(Protocol):
         collection_key: str,
         document_key: str,
     ) -> None: ...
+
+
+class CollectionReadOperations(Protocol):
+    """Satisfied by ``core.ingestion.reads.CollectionReads``."""
+
+    async def collection_status(
+        self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str
+    ) -> CollectionStatusRead: ...
+
+    async def list_topics(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        *,
+        cursor: str | None = None,
+        limit: int = DEFAULT_PAGE_SIZE,
+    ) -> TopicPage: ...
+
+
+def get_reads(request: Request) -> CollectionReadOperations:
+    operations: CollectionReadOperations = request.app.state.reads
+    return operations
 
 
 def get_documents(request: Request) -> DocumentOperations:

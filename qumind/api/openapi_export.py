@@ -23,7 +23,9 @@ from qumind.core.documents.schemas import (
     DocumentUpsert,
     DocumentUpsertResult,
 )
+from qumind.core.ingestion.reads import CollectionStatusRead
 from qumind.core.tenancy.schemas import NamespaceRead
+from qumind.core.topics.listing import DEFAULT_PAGE_SIZE, TopicPage
 
 SNAPSHOT_PATH = Path(__file__).resolve().parents[2] / "docs" / "openapi" / "v1.json"
 _PLACEHOLDER = SecretStr("openapi-export-placeholder")
@@ -95,6 +97,22 @@ class _Unused:
     ) -> None:
         raise NotImplementedError
 
+    async def collection_status(
+        self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str
+    ) -> CollectionStatusRead:
+        raise NotImplementedError
+
+    async def list_topics(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        *,
+        cursor: str | None = None,
+        limit: int = DEFAULT_PAGE_SIZE,
+    ) -> TopicPage:
+        raise NotImplementedError
+
 
 def build_openapi() -> dict[str, Any]:
     """The spec of the real app, built without any environment, database, or network."""
@@ -108,7 +126,12 @@ def build_openapi() -> dict[str, Any]:
         secret_encryption_key=_PLACEHOLDER,
     )
     app = create_app(
-        settings, auth=_Unused(), readiness=[], namespaces=_Unused(), documents=_Unused()
+        settings,
+        auth=_Unused(),
+        readiness=[],
+        namespaces=_Unused(),
+        documents=_Unused(),
+        reads=_Unused(),
     )
     spec: dict[str, Any] = json.loads(json.dumps(app.openapi()))
     return spec

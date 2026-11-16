@@ -13,7 +13,7 @@ from qumind.core.documents.service import (
     CleanupOutcome,
     DocumentService,
 )
-from tests.unit.core.documents.fake_stores import FakeDeletions, FakeFileStore
+from tests.unit.core.documents.fake_stores import FakeDeletions, FakeFileStore, FakeTopicDetacher
 
 NS = uuid.uuid4()
 OTHER_NS = uuid.uuid4()
@@ -36,6 +36,7 @@ class Env:
         self.store = store or FakeFileStore()
         self.deletions = FakeDeletions()
         self.service = DocumentService(
+            topics=FakeTopicDetacher(),
             max_document_bytes=10,
             max_file_bytes=10,
             file_store=self.store,
@@ -117,6 +118,7 @@ async def test_file_cleanup_retry_succeeds_after_a_failure() -> None:
     row = await env.outbox()
     await env.run(row)
     env.service = DocumentService(
+        topics=FakeTopicDetacher(),
         max_document_bytes=10,
         max_file_bytes=10,
         file_store=FakeFileStore(),

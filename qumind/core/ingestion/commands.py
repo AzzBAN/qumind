@@ -12,12 +12,11 @@ sweeper re-enqueues pending documents and due outbox rows.
 """
 
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from qumind.core.db.rls import RlsContext, apply_rls_context
+from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
 from qumind.core.documents.schemas import (
     CollectionRead,
@@ -31,6 +30,7 @@ from qumind.core.documents.schemas import (
 from qumind.core.documents.service import CleanupOutcome, DocumentService
 from qumind.core.documents.tasks import DELETE_STORED_FILES_TASK, delete_files_task_args
 from qumind.core.ingestion.parsers import resolve_media_type
+from qumind.core.ingestion.scope import namespace_scope
 from qumind.core.ingestion.tasks import (
     FETCH_FILE_TASK,
     INDEX_DOCUMENT_TASK,
@@ -57,18 +57,10 @@ class DocumentCommands:
         self._queue = queue
         self._namespaces = namespaces or NamespaceService()
 
-    @asynccontextmanager
-    async def _scope(
+    def _scope(
         self, client_app_id: uuid.UUID, namespace_key: str
-    ) -> AsyncIterator[tuple[AsyncSession, uuid.UUID]]:
-        async with self._database.unit_of_work(RlsContext(client_app_id=client_app_id)) as session:
-            namespace = await self._namespaces.get_by_external_key(
-                session, client_app_id, namespace_key
-            )
-            await apply_rls_context(
-                session, RlsContext(client_app_id=client_app_id, namespace_id=namespace.id)
-            )
-            yield session, namespace.id
+    ) -> AbstractAsyncContextManager[tuple[AsyncSession, uuid.UUID]]:
+        return namespace_scope(self._database, self._namespaces, client_app_id, namespace_key)
 
     async def put_collection(
         self,

@@ -83,6 +83,129 @@
         "title": "CollectionResponse",
         "type": "object"
       },
+      "CollectionStatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk_count": {
+            "description": "Searchable chunks: those of each document's currently served version",
+            "examples": [
+              240
+            ],
+            "title": "Chunk Count",
+            "type": "integer"
+          },
+          "collection": {
+            "description": "The client-supplied collection key",
+            "examples": [
+              "handbook"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "document_count": {
+            "description": "Documents in the collection",
+            "examples": [
+              12
+            ],
+            "title": "Document Count",
+            "type": "integer"
+          },
+          "embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Embedding model of the newest searchable chunk; null when nothing is searchable yet",
+            "examples": [
+              "embedder-v1"
+            ],
+            "title": "Embedding Model"
+          },
+          "failed_count": {
+            "description": "Documents whose last indexing attempt failed (see the document's `index_error`); `failed_documents` lists up to the first 20 of them",
+            "examples": [
+              1
+            ],
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "failed_documents": {
+            "description": "Failed documents ordered by key, capped at 20; compare its length with `failed_count` to see whether it is truncated",
+            "items": {
+              "$ref": "#/components/schemas/FailedDocumentResponse"
+            },
+            "title": "Failed Documents",
+            "type": "array"
+          },
+          "indexed_count": {
+            "description": "Documents indexed and served",
+            "examples": [
+              9
+            ],
+            "title": "Indexed Count",
+            "type": "integer"
+          },
+          "is_ready": {
+            "description": "True when at least one document is indexed and no document is pending or failed, so the collection is fully searchable and nothing is still changing. False means `pending_count` or `failed_count` is above zero, or nothing is indexed yet",
+            "examples": [
+              true
+            ],
+            "title": "Is Ready",
+            "type": "boolean"
+          },
+          "last_indexed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the newest searchable chunk was written (ISO 8601 UTC); null when nothing is searchable yet",
+            "examples": [
+              "2026-11-17T08:30:00Z"
+            ],
+            "title": "Last Indexed At"
+          },
+          "pending_count": {
+            "description": "Documents waiting to be indexed, or being indexed",
+            "examples": [
+              2
+            ],
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "topic_count": {
+            "description": "Canonical topics that at least one document currently covers; the number `GET .../topics` lists",
+            "examples": [
+              18
+            ],
+            "title": "Topic Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collection",
+          "document_count",
+          "pending_count",
+          "indexed_count",
+          "failed_count",
+          "chunk_count",
+          "topic_count",
+          "embedding_model",
+          "last_indexed_at",
+          "is_ready",
+          "failed_documents"
+        ],
+        "title": "CollectionStatusResponse",
+        "type": "object"
+      },
       "CollectionUpsert": {
         "additionalProperties": false,
         "description": "Omitted fields leave the stored value unchanged; an explicit ``title: null`` clears it.",
@@ -338,6 +461,42 @@
         "title": "ErrorEnvelope",
         "type": "object"
       },
+      "FailedDocumentResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "Stable, extensible code of the document's `index_error`",
+            "examples": [
+              "empty_file"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "document_key": {
+            "description": "The client-supplied key of the document",
+            "examples": [
+              "chapter-3"
+            ],
+            "title": "Document Key",
+            "type": "string"
+          },
+          "message": {
+            "description": "Client-safe sentence saying why indexing failed",
+            "examples": [
+              "The file has no text"
+            ],
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_key",
+          "code",
+          "message"
+        ],
+        "title": "FailedDocumentResponse",
+        "type": "object"
+      },
       "FetchFileRequest": {
         "additionalProperties": false,
         "properties": {
@@ -459,6 +618,86 @@
           "key"
         ],
         "title": "PathSegment",
+        "type": "object"
+      },
+      "TopicListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "Topics on this page, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/TopicResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` to get the next page; null on the last page",
+            "examples": [
+              "MjAyNi0xMS0xN1QwMDowMDowMCswMDowMHw1YjFj"
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "TopicListResponse",
+        "type": "object"
+      },
+      "TopicResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "What the topic covers",
+            "examples": [
+              "How plants turn light into chemical energy."
+            ],
+            "title": "Description",
+            "type": "string"
+          },
+          "document_count": {
+            "description": "Number of documents in the collection that currently cover the topic (>= 1)",
+            "examples": [
+              3
+            ],
+            "title": "Document Count",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Canonical topic ID; the ID to send when targeting topics",
+            "examples": [
+              "5b1c0a0e-6d0f-4a9b-9a53-0c7d6a2f3e11"
+            ],
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "description": "Short name of the topic",
+            "examples": [
+              "Photosynthesis"
+            ],
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "description",
+          "document_count"
+        ],
+        "title": "TopicResponse",
         "type": "object"
       }
     },
@@ -1520,6 +1759,310 @@
         "summary": "Fetch a file from a URL as a document's content",
         "tags": [
           "documents"
+        ]
+      }
+    },
+    "/v1/namespaces/{namespace}/collections/{collection}/status": {
+      "get": {
+        "description": "Reports whether the collection is ready for a job and, if not, why. It counts the documents by indexing status, shows what is searchable now (`chunk_count`, `topic_count`, `embedding_model`, `last_indexed_at`), and lists up to 20 failed documents with their error code and a client-safe message. `is_ready` is true when at least one document is indexed and none is pending or failed. A document is `pending` until its first index run succeeds or fails, `indexed` while it is served, and `failed` when its latest attempt failed (its `index_error` says why; the previous version, if any, is still served).\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). Frozen namespaces can be read.\n\n**Side effects.** None.\n\n**Errors.** `404 namespace_not_found` or `collection_not_found`.",
+        "operationId": "get_collection_status_v1_namespaces__namespace__collections__collection__status_get",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "collection",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Collection",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`malformed_request`: the request body is not parseable JSON"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_not_found` (no such namespace for this client app, including other client apps' namespaces and namespaces being deleted) or `collection_not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_purging`: the namespace is being deleted; retry later"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_error`: a key in the path is malformed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get a collection's indexing status",
+        "tags": [
+          "collections",
+          "topics"
+        ]
+      }
+    },
+    "/v1/namespaces/{namespace}/collections/{collection}/topics": {
+      "get": {
+        "description": "Lists the canonical topics extracted from the collection's documents, oldest first, with cursor pagination. Topics that no document covers any more are not listed. A topic that was merged into another keeps working as a topic ID in requests but is never listed.\n\n**Pagination.** Send `limit` (1 to 100, default 50). Pass the previous page's `next_cursor` as `cursor` for the next page; `next_cursor` is null on the last page. Cursors are opaque.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). Frozen namespaces can be read.\n\n**Side effects.** None.\n\n**Errors.** `404 namespace_not_found` or `collection_not_found`, `422 validation_error` or `invalid_cursor`.",
+        "operationId": "list_topics_v1_namespaces__namespace__collections__collection__topics_get",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "collection",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Collection",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page; omit for the first page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page; omit for the first page",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Page size, 1 to 100",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size, 1 to 100",
+              "examples": [
+                50
+              ],
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`malformed_request`: the request body is not parseable JSON"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_not_found` (no such namespace for this client app, including other client apps' namespaces and namespaces being deleted) or `collection_not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_purging`: the namespace is being deleted; retry later"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_error` (`limit` outside 1 to 100, or a key is malformed) or `invalid_cursor` (the cursor was not issued by this API)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List a collection's topics",
+        "tags": [
+          "collections",
+          "topics"
         ]
       }
     },
