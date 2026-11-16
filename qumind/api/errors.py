@@ -17,6 +17,7 @@ from qumind.core.errors import (
     ConflictError,
     InvalidInputError,
     NotFoundError,
+    PayloadTooLargeError,
     QumindError,
 )
 from qumind.core.observability import get_logger
@@ -30,6 +31,7 @@ _STATUS_BY_ERROR: tuple[tuple[type[QumindError], int], ...] = (
     (InvalidApiKey, HTTPStatus.UNAUTHORIZED),
     (NotFoundError, HTTPStatus.NOT_FOUND),
     (ConflictError, HTTPStatus.CONFLICT),
+    (PayloadTooLargeError, HTTPStatus.REQUEST_ENTITY_TOO_LARGE),
     (InvalidInputError, HTTPStatus.UNPROCESSABLE_ENTITY),
 )
 

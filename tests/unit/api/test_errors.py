@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from qumind.api.deps import require_client_app
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.config import Env
-from qumind.core.errors import ConflictError, QumindError
+from qumind.core.errors import ConflictError, PayloadTooLargeError, QumindError
 from tests.unit.api.conftest import CLIENT_APP_ID, VALID_KEY, ClientFactory, FakeCheck
 
 LEAKY_ERROR_TEXT = "boom password=hunter2 SELECT * FROM api_key"
@@ -38,6 +38,10 @@ def add_test_routes(app: FastAPI) -> None:
     @router.get("/frozen")
     async def frozen() -> None:
         raise FrozenError
+
+    @router.get("/too-large")
+    async def too_large() -> None:
+        raise PayloadTooLargeError
 
     @router.get("/crash")
     async def crash() -> None:
@@ -108,6 +112,17 @@ async def test_message_never_contains_exception_text(make_client: ClientFactory,
     assert "SELECT" not in raw
     assert "RuntimeError" not in raw
     assert resp.json()["message"]
+
+
+async def test_payload_too_large_error_maps_to_413_envelope(make_client: ClientFactory) -> None:
+    client = await get_client(make_client)
+
+    resp = await client.get("/too-large")
+
+    body = resp.json()
+    assert resp.status_code == 413
+    assert body["code"] == "payload_too_large"
+    assert body["message"] == "The request is too large"
 
 
 async def test_unhandled_error_returns_500_internal_error(make_client: ClientFactory) -> None:
