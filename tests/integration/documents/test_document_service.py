@@ -132,8 +132,9 @@ async def test_delete_collection_hard_deletes_documents_and_files(
     async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
         await s.execute(
             text(
-                "INSERT INTO document_file (namespace_id, document_id, storage_key, mime_type, "
-                "size_bytes, content_hash) SELECT namespace_id, id, 'k/1', 'text/plain', 1, 'h' "
+                "INSERT INTO document_file (namespace_id, document_id, origin, storage_key, "
+                "mime_type, size_bytes, content_hash) "
+                "SELECT namespace_id, id, 'upload', 'k/1', 'text/plain', 1, 'h' "
                 "FROM document"
             )
         )
