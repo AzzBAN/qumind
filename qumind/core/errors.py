@@ -33,6 +33,13 @@ class InvalidInputError(QumindError):
     default_message = "The request is invalid"
 
 
+class PayloadTooLargeError(QumindError):
+    """An input exceeds a configured size limit (HTTP 413; never truncated, D19)."""
+
+    code = "payload_too_large"
+    default_message = "The request is too large"
+
+
 class ConfigurationError(QumindError):
     code = "configuration_error"
     default_message = "The service is misconfigured"
