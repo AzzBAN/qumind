@@ -3,8 +3,8 @@
   "run": {
     "suite": "smoke",
     "models": "fake",
-    "started_at": "2026-11-16T04:08:24.626168Z",
-    "duration_ms": 9
+    "started_at": "2026-11-16T05:04:43.139847Z",
+    "duration_ms": 15
   },
   "metrics": [
     {
@@ -145,6 +145,22 @@
       "value": 6.0
     },
     {
+      "metric": "chunking.chunk_count",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 8.0
+    },
+    {
+      "metric": "chunking.chunk_count",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 8.0
+    },
+    {
       "metric": "chunking.document_count",
       "labels": {
         "chunker": "fixed_window_reference",
@@ -156,6 +172,22 @@
       "metric": "chunking.document_count",
       "labels": {
         "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 2.0
+    },
+    {
+      "metric": "chunking.document_count",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 2.0
+    },
+    {
+      "metric": "chunking.document_count",
+      "labels": {
+        "chunker": "structure_aware",
         "language": "id"
       },
       "value": 2.0
@@ -177,12 +209,28 @@
       "value": 0.0
     },
     {
+      "metric": "chunking.duplicate_rate",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.duplicate_rate",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 0.0
+    },
+    {
       "metric": "chunking.latency_ms_per_document",
       "labels": {
         "chunker": "fixed_window_reference",
         "language": "en"
       },
-      "value": 0.0483
+      "value": 0.0484
     },
     {
       "metric": "chunking.latency_ms_per_document",
@@ -190,7 +238,23 @@
         "chunker": "fixed_window_reference",
         "language": "id"
       },
-      "value": 0.0444
+      "value": 0.0405
+    },
+    {
+      "metric": "chunking.latency_ms_per_document",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 0.4753
+    },
+    {
+      "metric": "chunking.latency_ms_per_document",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 0.4261
     },
     {
       "metric": "chunking.over_max_rate",
@@ -204,6 +268,22 @@
       "metric": "chunking.over_max_rate",
       "labels": {
         "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.over_max_rate",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.over_max_rate",
+      "labels": {
+        "chunker": "structure_aware",
         "language": "id"
       },
       "value": 0.0
@@ -225,6 +305,22 @@
       "value": 0.6667
     },
     {
+      "metric": "chunking.section_boundary_respect",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 0.75
+    },
+    {
+      "metric": "chunking.section_boundary_respect",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 0.75
+    },
+    {
       "metric": "chunking.source_coverage",
       "labels": {
         "chunker": "fixed_window_reference",
@@ -236,6 +332,22 @@
       "metric": "chunking.source_coverage",
       "labels": {
         "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "chunking.source_coverage",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "chunking.source_coverage",
+      "labels": {
+        "chunker": "structure_aware",
         "language": "id"
       },
       "value": 1.0
@@ -257,6 +369,22 @@
       "value": 0.9985
     },
     {
+      "metric": "chunking.token_overhead",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 1.0566
+    },
+    {
+      "metric": "chunking.token_overhead",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 1.0504
+    },
+    {
       "metric": "chunking.tokens_max",
       "labels": {
         "chunker": "fixed_window_reference",
@@ -271,6 +399,22 @@
         "language": "id"
       },
       "value": 639.0
+    },
+    {
+      "metric": "chunking.tokens_max",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 578.0
+    },
+    {
+      "metric": "chunking.tokens_max",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 572.0
     },
     {
       "metric": "chunking.tokens_mean",
@@ -289,6 +433,22 @@
       "value": 567.5
     },
     {
+      "metric": "chunking.tokens_mean",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 422.125
+    },
+    {
+      "metric": "chunking.tokens_mean",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 447.75
+    },
+    {
       "metric": "chunking.tokens_p10",
       "labels": {
         "chunker": "fixed_window_reference",
@@ -303,6 +463,22 @@
         "language": "id"
       },
       "value": 332.0
+    },
+    {
+      "metric": "chunking.tokens_p10",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 105.0
+    },
+    {
+      "metric": "chunking.tokens_p10",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 120.0
     },
     {
       "metric": "chunking.tokens_p50",
@@ -321,6 +497,22 @@
       "value": 616.0
     },
     {
+      "metric": "chunking.tokens_p50",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 473.0
+    },
+    {
+      "metric": "chunking.tokens_p50",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 523.0
+    },
+    {
       "metric": "chunking.tokens_p90",
       "labels": {
         "chunker": "fixed_window_reference",
@@ -335,6 +527,22 @@
         "language": "id"
       },
       "value": 639.0
+    },
+    {
+      "metric": "chunking.tokens_p90",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 578.0
+    },
+    {
+      "metric": "chunking.tokens_p90",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 572.0
     },
     {
       "metric": "chunking.top_level_boundary_respect",
@@ -353,6 +561,22 @@
       "value": 0.6667
     },
     {
+      "metric": "chunking.top_level_boundary_respect",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "chunking.top_level_boundary_respect",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
       "metric": "chunking.unattributed_rate",
       "labels": {
         "chunker": "fixed_window_reference",
@@ -364,6 +588,22 @@
       "metric": "chunking.unattributed_rate",
       "labels": {
         "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.unattributed_rate",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.unattributed_rate",
+      "labels": {
+        "chunker": "structure_aware",
         "language": "id"
       },
       "value": 0.0
@@ -385,6 +625,22 @@
       "value": 0.0
     },
     {
+      "metric": "chunking.under_min_rate",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 0.125
+    },
+    {
+      "metric": "chunking.under_min_rate",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "id"
+      },
+      "value": 0.125
+    },
+    {
       "metric": "chunking.undersized_split_rate",
       "labels": {
         "chunker": "fixed_window_reference",
@@ -396,6 +652,22 @@
       "metric": "chunking.undersized_split_rate",
       "labels": {
         "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.undersized_split_rate",
+      "labels": {
+        "chunker": "structure_aware",
+        "language": "en"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.undersized_split_rate",
+      "labels": {
+        "chunker": "structure_aware",
         "language": "id"
       },
       "value": 0.0
