@@ -25,6 +25,7 @@ from qumind.core.documents.storage import LocalDiskFileStore
 from qumind.core.ingestion.commands import DocumentCommands
 from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.llm.startup import warn_unauthenticated_model_roles
+from qumind.core.net import AddressPolicy
 from qumind.core.tenancy.commands import NamespaceCommands
 
 MODEL_PROBE_TIMEOUT_S = 2.0
@@ -85,6 +86,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
                 max_document_bytes=resolved.max_document_bytes,
                 max_file_bytes=resolved.max_file_bytes,
                 file_store=LocalDiskFileStore(resolved.file_storage_root),
+                fetch_policy=AddressPolicy.from_settings(resolved.fetch),
             ),
             # Placeholder until the Redis-backed queue lands (P1-41): tasks are NOT delivered.
             InMemoryTaskQueue(),

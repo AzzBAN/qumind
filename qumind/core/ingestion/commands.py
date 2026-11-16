@@ -12,9 +12,8 @@ sweeper re-enqueues pending documents and due outbox rows.
 """
 
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,25 +24,24 @@ from qumind.core.documents.schemas import (
     CollectionUpsert,
     DocumentUpsert,
     DocumentUpsertResult,
+    FetchFollowUp,
+    IndexFollowUp,
     StorageDeletionRead,
 )
 from qumind.core.documents.service import CleanupOutcome, DocumentService
 from qumind.core.documents.tasks import DELETE_STORED_FILES_TASK, delete_files_task_args
-from qumind.core.errors import QueueUnavailable
 from qumind.core.ingestion.parsers import resolve_media_type
-from qumind.core.ingestion.tasks import INDEX_DOCUMENT_TASK, index_job_id, index_task_args
-from qumind.core.observability import get_logger
+from qumind.core.ingestion.tasks import (
+    FETCH_FILE_TASK,
+    INDEX_DOCUMENT_TASK,
+    TaskEnqueuer,
+    enqueue_after_commit,
+    fetch_job_id,
+    fetch_task_args,
+    index_job_id,
+    index_task_args,
+)
 from qumind.core.tenancy.service import NamespaceService
-
-log = get_logger("qumind.documents")
-
-
-class TaskEnqueuer(Protocol):
-    """Satisfied by ``core.jobs.queue.TaskQueue``."""
-
-    async def enqueue(
-        self, name: str, args: Mapping[str, str], *, job_id: str | None = None
-    ) -> bool: ...
 
 
 class DocumentCommands:
@@ -105,8 +103,7 @@ class DocumentCommands:
             result = await self._service.upsert_document(
                 session, client_app_id, namespace_id, collection_key, document_key, data
             )
-        if result.should_index and result.content_hash is not None:
-            await self._enqueue_index(namespace_id, result.document_id, result.content_hash)
+        await self._enqueue_follow_up(namespace_id, result)
         return result
 
     async def attach_file(
@@ -135,8 +132,27 @@ class DocumentCommands:
                 data=data,
                 mime_type=media_type.value,
             )
-        if result.should_index and result.content_hash is not None:
-            await self._enqueue_index(namespace_id, result.document_id, result.content_hash)
+        await self._enqueue_follow_up(namespace_id, result)
+        return result
+
+    async def request_fetch(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        url: str,
+    ) -> DocumentUpsertResult:
+        """Make an HTTPS URL the document's content source, then queue the one-time fetch (D29).
+
+        A frozen namespace accepts the request. The fetch task, not this call, downloads the
+        file, so no network I/O happens here and the URL is never logged.
+        """
+        async with self._scope(client_app_id, namespace_key) as (session, namespace_id):
+            result = await self._service.request_fetch(
+                session, client_app_id, namespace_id, collection_key, document_key, url
+            )
+        await self._enqueue_follow_up(namespace_id, result)
         return result
 
     async def delete_document(
@@ -165,24 +181,30 @@ class DocumentCommands:
                 session, namespace_id, storage_deletion_id
             )
 
-    async def _enqueue_index(
-        self, namespace_id: uuid.UUID, document_id: uuid.UUID, content_hash: str
+    async def _enqueue_follow_up(
+        self, namespace_id: uuid.UUID, result: DocumentUpsertResult
     ) -> None:
-        await self._enqueue(
-            INDEX_DOCUMENT_TASK,
-            index_task_args(namespace_id, document_id, content_hash),
-            job_id=index_job_id(document_id, content_hash),
-        )
+        match result.follow_up:
+            case IndexFollowUp(content_hash=content_hash):
+                await enqueue_after_commit(
+                    self._queue,
+                    INDEX_DOCUMENT_TASK,
+                    index_task_args(namespace_id, result.document_id, content_hash),
+                    job_id=index_job_id(result.document_id, content_hash),
+                )
+            case FetchFollowUp(file_id=file_id):
+                await enqueue_after_commit(
+                    self._queue,
+                    FETCH_FILE_TASK,
+                    fetch_task_args(namespace_id, file_id),
+                    job_id=fetch_job_id(file_id),
+                )
+            case None:
+                pass
 
     async def _enqueue_cleanup(self, deletion: StorageDeletionRead) -> None:
-        await self._enqueue(
-            DELETE_STORED_FILES_TASK, delete_files_task_args(deletion.namespace_id, deletion.id)
+        await enqueue_after_commit(
+            self._queue,
+            DELETE_STORED_FILES_TASK,
+            delete_files_task_args(deletion.namespace_id, deletion.id),
         )
-
-    async def _enqueue(
-        self, name: str, args: Mapping[str, str], *, job_id: str | None = None
-    ) -> None:
-        try:
-            await self._queue.enqueue(name, args, job_id=job_id)
-        except QueueUnavailable:
-            log.warning("enqueue_failed", task=name, job_id=job_id)

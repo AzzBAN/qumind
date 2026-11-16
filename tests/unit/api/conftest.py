@@ -20,6 +20,7 @@ from qumind.core.documents.schemas import (
     DocumentOutcome,
     DocumentUpsert,
     DocumentUpsertResult,
+    IndexFollowUp,
 )
 from qumind.core.tenancy.errors import NamespaceNotFound
 from qumind.core.tenancy.models import NamespaceStatus
@@ -127,7 +128,7 @@ class FakeDocuments:
             document_key=document_key,
             status=DocumentStatus.PENDING,
             outcome=DocumentOutcome.CREATED,
-            should_index=True,
+            follow_up=IndexFollowUp("h"),
             content_hash="h",
         )
 
@@ -152,7 +153,7 @@ class FakeDocuments:
             document_key=document_key,
             status=DocumentStatus.PENDING,
             outcome=DocumentOutcome.CONTENT_CHANGED,
-            should_index=True,
+            follow_up=IndexFollowUp("h"),
             content_hash="h",
         )
 

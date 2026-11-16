@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from qumind.core.errors import QumindError
 
@@ -133,3 +133,13 @@ class FetchTransient(QumindError):  # noqa: N818  # name mirrors its stable code
         self.reason = reason
         self.http_status = http_status
         super().__init__(data=_fetch_data(reason, http_status))
+
+
+def index_error_payload(error: QumindError) -> dict[str, Any]:
+    """The ``document.index_error`` value: stable code, generic message, and the error's own
+    client-safe ``data``. Never document text, a URL, a host, or exception text.
+    """
+    value: dict[str, Any] = {"code": error.code, "message": error.message}
+    if error.data:
+        value["data"] = dict(error.data)
+    return value

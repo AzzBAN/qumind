@@ -165,6 +165,8 @@ class FakeDocuments:
             row.source_updated_at = changes.source_updated_at
         if changes.content_hash is not None:
             row.content_hash = changes.content_hash
+        elif changes.clear_content_hash:
+            row.content_hash = None
         if changes.reset_for_indexing:
             row.status = DocumentStatus.PENDING.value
             row.index_error = None
@@ -292,3 +294,79 @@ class FakeFiles:
         )
         self.rows.append(row)
         return row
+
+    async def insert_pending_fetch(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        file_id: uuid.UUID,
+        storage_key: str,
+        source_url: str,
+    ) -> DocumentFile:
+        self.events.append("insert_pending_fetch")
+        row = DocumentFile(
+            id=file_id,
+            namespace_id=namespace_id,
+            document_id=document_id,
+            origin=DocumentFileOrigin.FETCH.value,
+            storage_key=storage_key,
+            source_url=source_url,
+            status=DocumentFileStatus.PENDING.value,
+            superseded_at=None,
+        )
+        self.rows.append(row)
+        return row
+
+    def _find(
+        self, namespace_id: uuid.UUID, file_id: uuid.UUID, *, status: DocumentFileStatus
+    ) -> DocumentFile | None:
+        return next(
+            (
+                r
+                for r in self.rows
+                if r.id == file_id
+                and r.namespace_id == namespace_id
+                and r.superseded_at is None
+                and r.status == status
+            ),
+            None,
+        )
+
+    async def mark_stored(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        file_id: uuid.UUID,
+        *,
+        content_hash: str,
+        size_bytes: int,
+        mime_type: str,
+        source_url: str,
+    ) -> bool:
+        row = self._find(namespace_id, file_id, status=DocumentFileStatus.PENDING)
+        if row is None:
+            return False
+        row.status = DocumentFileStatus.STORED.value
+        row.content_hash, row.size_bytes, row.mime_type = content_hash, size_bytes, mime_type
+        row.source_url = source_url
+        return True
+
+    async def mark_failed(
+        self, session: AsyncSession, namespace_id: uuid.UUID, file_id: uuid.UUID
+    ) -> bool:
+        row = self._find(namespace_id, file_id, status=DocumentFileStatus.PENDING)
+        if row is None:
+            return False
+        row.status = DocumentFileStatus.FAILED.value
+        return True
+
+    async def reset_to_pending(
+        self, session: AsyncSession, namespace_id: uuid.UUID, file_id: uuid.UUID
+    ) -> bool:
+        row = self._find(namespace_id, file_id, status=DocumentFileStatus.FAILED)
+        if row is None:
+            return False
+        row.status = DocumentFileStatus.PENDING.value
+        return True

@@ -23,7 +23,13 @@ from qumind.core.config import FetchSettings
 from qumind.core.documents.errors import EmptyFile, FileTooLarge
 from qumind.core.ingestion.errors import FetchBlocked, FetchFailed, FetchReason, FetchTransient
 from qumind.core.ingestion.parsers import MediaType, resolve_media_type
-from qumind.core.net import AddressPolicy, EgressBlocked, InvalidEgressUrl, validate_url
+from qumind.core.net import (
+    AddressPolicy,
+    EgressBlocked,
+    InvalidEgressUrl,
+    guarded_transport,
+    validate_url,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -112,6 +118,17 @@ class UrlFetcher:
             "write": settings.read_timeout_s,
             "pool": settings.connect_timeout_s,
         }
+
+    @classmethod
+    def from_settings(cls, settings: FetchSettings, *, max_file_bytes: int) -> "UrlFetcher":
+        """The one fetcher of a worker process: transport and address policy from one place.
+
+        Both come from the same ``settings``, so the URL checks and the connect-time checks
+        cannot differ. Create it once at wiring time and ``aclose`` it on shutdown.
+        """
+        policy = AddressPolicy.from_settings(settings)
+        transport = guarded_transport(settings, policy=policy)
+        return cls(transport, settings, max_file_bytes=max_file_bytes, policy=policy)
 
     async def aclose(self) -> None:
         await self._transport.aclose()

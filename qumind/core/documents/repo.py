@@ -28,14 +28,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from qumind.core.documents.errors import NonFiniteEmbedding
+from qumind.core.documents.file_repo import DocumentFileRepo as DocumentFileRepo  # re-export
 from qumind.core.documents.models import (
     EMBEDDING_DIMENSIONS,
     Chunk,
     Collection,
     Document,
-    DocumentFile,
-    DocumentFileOrigin,
-    DocumentFileStatus,
     DocumentStatus,
     StorageDeletion,
     Vector,
@@ -220,6 +218,34 @@ class DocumentRepo:
         )
         return (await session.execute(stmt)).scalar_one_or_none() is not None
 
+    async def mark_fetch_failed(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        index_error: dict[str, Any],
+    ) -> bool:
+        """Set ``failed`` plus ``index_error`` for a fetch that gave up (D29).
+
+        Only matches while the document has no content (``content_hash IS NULL``: the fetch is
+        still its pending source). The previously indexed version is left alone.
+        """
+        stmt = (
+            update(Document)
+            .where(
+                Document.namespace_id == namespace_id,
+                Document.id == document_id,
+                Document.content_hash.is_(None),
+            )
+            .values(
+                status=DocumentStatus.FAILED.value, index_error=index_error, updated_at=func.now()
+            )
+            .returning(Document.id)
+            .execution_options(synchronize_session=False)
+        )
+        return (await session.execute(stmt)).scalar_one_or_none() is not None
+
     async def list_by_collection(
         self, session: AsyncSession, namespace_id: uuid.UUID, collection_id: uuid.UUID
     ) -> list[Document]:
@@ -285,6 +311,8 @@ class DocumentRepo:
                 values[column] = value
         if changes.clear_title and changes.title is None:
             values["title"] = None
+        if changes.clear_content_hash and changes.content_hash is None:
+            values["content_hash"] = None
         if changes.reset_for_indexing:
             values["status"] = DocumentStatus.PENDING.value
             values["index_error"] = None
@@ -307,81 +335,6 @@ class DocumentRepo:
             .returning(Document.id)
         )
         return (await session.execute(stmt)).scalar_one_or_none() is not None
-
-
-class DocumentFileRepo:
-    """Content source versions; ``superseded_at IS NULL`` marks the current one (D26)."""
-
-    async def get_current(
-        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
-    ) -> DocumentFile | None:
-        stmt = select(DocumentFile).where(
-            DocumentFile.namespace_id == namespace_id,
-            DocumentFile.document_id == document_id,
-            DocumentFile.superseded_at.is_(None),
-        )
-        return (await session.execute(stmt)).scalar_one_or_none()
-
-    async def supersede_current(
-        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
-    ) -> bool:
-        """Mark the current row superseded. ``False`` when the document had no current source."""
-        stmt = (
-            update(DocumentFile)
-            .where(
-                DocumentFile.namespace_id == namespace_id,
-                DocumentFile.document_id == document_id,
-                DocumentFile.superseded_at.is_(None),
-            )
-            .values(superseded_at=func.now(), updated_at=func.now())
-            .returning(DocumentFile.id)
-            .execution_options(synchronize_session=False)
-        )
-        return (await session.execute(stmt)).scalar_one_or_none() is not None
-
-    async def insert(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        document_id: uuid.UUID,
-        *,
-        file_id: uuid.UUID,
-        origin: DocumentFileOrigin,
-        storage_key: str,
-        mime_type: str,
-        size_bytes: int,
-        content_hash: str,
-        status: DocumentFileStatus = DocumentFileStatus.STORED,
-    ) -> DocumentFile:
-        """Insert a current row. Supersede the previous one first (partial unique index)."""
-        row = DocumentFile(
-            id=file_id,
-            namespace_id=namespace_id,
-            document_id=document_id,
-            origin=origin.value,
-            storage_key=storage_key,
-            mime_type=mime_type,
-            size_bytes=size_bytes,
-            content_hash=content_hash,
-            status=status.value,
-        )
-        session.add(row)
-        await session.flush()
-        return row
-
-    async def list_for_document(
-        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
-    ) -> list[DocumentFile]:
-        """All versions, oldest first (the current one is last)."""
-        stmt = (
-            select(DocumentFile)
-            .where(
-                DocumentFile.namespace_id == namespace_id,
-                DocumentFile.document_id == document_id,
-            )
-            .order_by(DocumentFile.superseded_at.asc().nulls_last(), DocumentFile.created_at)
-        )
-        return list((await session.execute(stmt)).scalars())
 
 
 class ChunkRepo:

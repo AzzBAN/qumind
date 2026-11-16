@@ -7,8 +7,10 @@ the new one; the caller commits. A failure before commit leaves an unreferenced 
 with its prefix (no compensating delete).
 
 Every write method runs inside a unit of work supplied by the caller, and takes the D17 write
-fence as its first database statement. Indexing and file cleanup are queued by the caller
-after commit (``should_index``, the returned ``StorageDeletionRead``); nothing here enqueues.
+fence as its first database statement. Indexing, fetching, and file cleanup are queued by the
+caller after commit (``follow_up``, the returned ``StorageDeletionRead``); nothing here
+enqueues. A fetch source is requested here and completed by the fetch use case in ``ingestion``
+(D29); every ``document_file`` row is written through ``ContentSources``.
 """
 
 import uuid
@@ -17,6 +19,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from qumind.core.config import FetchSettings
 from qumind.core.documents.cleanup import (
     CLEANUP_RETRY_BASE_S,
     CLEANUP_RETRY_MAX_S,
@@ -56,13 +59,18 @@ from qumind.core.documents.repo import (
 from qumind.core.documents.schemas import (
     CollectionRead,
     CollectionUpsert,
+    DocumentChanges,
     DocumentOutcome,
     DocumentRead,
     DocumentUpsert,
     DocumentUpsertResult,
+    FetchFollowUp,
+    IndexFollowUp,
     StorageDeletionRead,
 )
-from qumind.core.documents.storage import FileStore, storage_key, storage_prefix
+from qumind.core.documents.sources import ContentSources
+from qumind.core.documents.storage import FileStore, storage_prefix
+from qumind.core.net import AddressPolicy
 from qumind.core.tenancy.service import acquire_write_fence
 
 __all__ = [
@@ -87,6 +95,7 @@ class DocumentService:
         files: DocumentFileStore | None = None,
         file_store: FileStore,
         deletions: StorageDeletionStore | None = None,
+        fetch_policy: AddressPolicy | None = None,
         fence: WriteFence = acquire_write_fence,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -95,7 +104,13 @@ class DocumentService:
         self._collections: CollectionStore = collections or CollectionRepo()
         self._documents: DocumentStore = documents or DocumentRepo()
         self._files: DocumentFileStore = files or DocumentFileRepo()
-        self._file_store = file_store
+        self._sources = ContentSources(
+            files=self._files,
+            file_store=file_store,
+            # Production wiring passes ``AddressPolicy.from_settings`` of the settings the fetch
+            # transport is built from, so request-time and connect-time checks cannot differ.
+            url_policy=fetch_policy or AddressPolicy.from_settings(FetchSettings()),
+        )
         self._deletions: StorageDeletionStore = deletions or StorageDeletionRepo()
         self._fence = fence
         self._cleanup = StoredFileCleanup(
@@ -154,7 +169,7 @@ class DocumentService:
             )
             if created is not None:
                 if new_hash is not None and data.content is not None:
-                    await self._replace_source(
+                    await self._sources.replace_stored(
                         session,
                         client_app_id,
                         namespace_id,
@@ -164,7 +179,8 @@ class DocumentService:
                         mime_type=data.content_type,
                         origin=DocumentFileOrigin.INLINE,
                     )
-                return self._result(created, DocumentOutcome.CREATED, should_index=bool(new_hash))
+                follow_up = IndexFollowUp(new_hash) if new_hash else None
+                return self._result(created, DocumentOutcome.CREATED, follow_up)
             # A concurrent writer created it between our read and insert: re-read and update.
         msg = "document upsert lost the insert race twice"
         raise RuntimeError(msg)
@@ -202,7 +218,7 @@ class DocumentService:
             raise DocumentNotFound
         plan = plan_upsert(existing, DocumentUpsert(), new_hash)
         if plan.outcome is DocumentOutcome.CONTENT_CHANGED:
-            await self._replace_source(
+            await self._sources.replace_stored(
                 session,
                 client_app_id,
                 namespace_id,
@@ -220,11 +236,47 @@ class DocumentService:
             if applied is None:
                 raise DocumentNotFound
             updated = applied
-        should_index = plan.outcome in (
-            DocumentOutcome.CONTENT_CHANGED,
-            DocumentOutcome.REINDEX_QUEUED,
+        return self._result(updated, plan.outcome, self._index_follow_up(updated, plan.outcome))
+
+    async def request_fetch(
+        self,
+        session: AsyncSession,
+        client_app_id: uuid.UUID,
+        namespace_id: uuid.UUID,
+        collection_key: str,
+        document_key: str,
+        url: str,
+    ) -> DocumentUpsertResult:
+        """Make an HTTPS URL the document's current content source, to be fetched once (D29).
+
+        The document must already exist. One fenced transaction under the document row lock:
+        a ``pending`` fetch row supersedes the current source, and the document goes ``pending``
+        with ``content_hash`` cleared (nothing is received until the bytes are stored), so an
+        index task for an older version becomes a stale no-op. The previously indexed version
+        keeps serving. An identical URL whose fetch is still pending is coalesced (O17). Frozen
+        namespaces accept the request. The caller enqueues ``follow_up`` after commit.
+        """
+        normalized = self._sources.normalize_url(url)
+        await self._fence(session, namespace_id)
+        collection = await self._require_collection(session, namespace_id, collection_key)
+        existing = await self._documents.get_by_key(
+            session, namespace_id, collection.id, document_key, for_update=True
         )
-        return self._result(updated, plan.outcome, should_index=should_index)
+        if existing is None:
+            raise DocumentNotFound
+        request = await self._sources.request_fetch(
+            session, client_app_id, namespace_id, existing, normalized
+        )
+        row = existing
+        if not request.coalesced:
+            changes = DocumentChanges(clear_content_hash=True, reset_for_indexing=True)
+            applied = await self._documents.apply_changes(
+                session, namespace_id, existing.id, changes
+            )
+            if applied is None:
+                raise DocumentNotFound
+            row = applied
+        return self._result(row, DocumentOutcome.FETCH_QUEUED, FetchFollowUp(request.file_id))
 
     async def delete_stored_files(
         self, session: AsyncSession, namespace_id: uuid.UUID, deletion_id: uuid.UUID
@@ -281,39 +333,6 @@ class DocumentService:
             raise DocumentNotFound
         return DocumentRead.from_row(doc)
 
-    async def _replace_source(
-        self,
-        session: AsyncSession,
-        client_app_id: uuid.UUID,
-        namespace_id: uuid.UUID,
-        document: Document,
-        *,
-        data: bytes,
-        content_hash: str,
-        mime_type: str,
-        origin: DocumentFileOrigin,
-    ) -> DocumentFile:
-        """Write a new immutable object, supersede the current source, insert the new one (D25).
-
-        Shared by inline ``PUT`` and uploads. The object is written before the rows; if
-        the commit later fails the object is unreferenced and goes with its prefix.
-        """
-        file_id = uuid.uuid4()
-        key = storage_key(client_app_id, namespace_id, document.collection_id, document.id, file_id)
-        await self._file_store.put(key, data)
-        await self._files.supersede_current(session, namespace_id, document.id)
-        return await self._files.insert(
-            session,
-            namespace_id,
-            document.id,
-            file_id=file_id,
-            origin=origin,
-            storage_key=key,
-            mime_type=mime_type,
-            size_bytes=len(data),
-            content_hash=content_hash,
-        )
-
     async def _update(
         self,
         session: AsyncSession,
@@ -323,13 +342,14 @@ class DocumentService:
         data: DocumentUpsert,
         new_hash: str | None,
     ) -> DocumentUpsertResult:
-        plan = plan_upsert(existing, data, new_hash)
+        source = await self._unfetched_source(session, namespace_id, existing)
+        plan = plan_upsert(existing, data, new_hash, source)
         if (
             plan.outcome is DocumentOutcome.CONTENT_CHANGED
             and data.content is not None
             and new_hash is not None
         ):
-            await self._replace_source(
+            await self._sources.replace_stored(
                 session,
                 client_app_id,
                 namespace_id,
@@ -347,11 +367,21 @@ class DocumentService:
             if updated is None:
                 raise DocumentNotFound
             row = updated
-        should_index = plan.outcome in (
-            DocumentOutcome.CONTENT_CHANGED,
-            DocumentOutcome.REINDEX_QUEUED,
-        )
-        return self._result(row, plan.outcome, should_index=should_index)
+        if source is not None and plan.fetch_file_id is not None:
+            await self._sources.requeue_failed_fetch(session, namespace_id, source)
+            return self._result(row, plan.outcome, FetchFollowUp(plan.fetch_file_id))
+        return self._result(row, plan.outcome, self._index_follow_up(row, plan.outcome))
+
+    async def _unfetched_source(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document: Document
+    ) -> DocumentFile | None:
+        """The current source row, read only when it can matter: a document with content has
+        a stored source, so only a document without ``content_hash`` may hold a pending or
+        failed fetch (D29).
+        """
+        if document.content_hash is not None:
+            return None
+        return await self._files.get_current(session, namespace_id, document.id)
 
     async def _require_collection(
         self, session: AsyncSession, namespace_id: uuid.UUID, collection_key: str
@@ -375,8 +405,16 @@ class DocumentService:
         return hash_text(content)
 
     @staticmethod
+    def _index_follow_up(row: Document, outcome: DocumentOutcome) -> IndexFollowUp | None:
+        if outcome not in (DocumentOutcome.CONTENT_CHANGED, DocumentOutcome.REINDEX_QUEUED):
+            return None
+        return IndexFollowUp(row.content_hash) if row.content_hash is not None else None
+
+    @staticmethod
     def _result(
-        row: Document, outcome: DocumentOutcome, *, should_index: bool
+        row: Document,
+        outcome: DocumentOutcome,
+        follow_up: IndexFollowUp | FetchFollowUp | None,
     ) -> DocumentUpsertResult:
         return DocumentUpsertResult(
             document_id=row.id,
@@ -384,6 +422,6 @@ class DocumentService:
             document_key=row.external_key,
             status=DocumentStatus(row.status),
             outcome=outcome,
-            should_index=should_index,
+            follow_up=follow_up,
             content_hash=row.content_hash,
         )

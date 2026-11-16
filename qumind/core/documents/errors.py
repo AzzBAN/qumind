@@ -44,3 +44,13 @@ class NonFiniteEmbedding(InvalidInputError):  # noqa: N818
     def __init__(self, *, ordinal: int) -> None:
         super().__init__(data={"ordinal": ordinal})
         self.ordinal = ordinal
+
+
+class InvalidFetchUrl(InvalidInputError):  # noqa: N818
+    """The URL can never be fetched (not HTTPS, userinfo, a blocked host or port, too long).
+
+    Carries no reason and never the URL: it may hold a signature.
+    """
+
+    code = "invalid_fetch_url"
+    default_message = "The URL is not valid"

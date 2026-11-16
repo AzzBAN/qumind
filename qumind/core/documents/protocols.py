@@ -107,6 +107,37 @@ class DocumentFileStore(Protocol):
         status: DocumentFileStatus = DocumentFileStatus.STORED,
     ) -> DocumentFile: ...
 
+    async def insert_pending_fetch(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        file_id: uuid.UUID,
+        storage_key: str,
+        source_url: str,
+    ) -> DocumentFile: ...
+
+    async def mark_stored(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        file_id: uuid.UUID,
+        *,
+        content_hash: str,
+        size_bytes: int,
+        mime_type: str,
+        source_url: str,
+    ) -> bool: ...
+
+    async def mark_failed(
+        self, session: AsyncSession, namespace_id: uuid.UUID, file_id: uuid.UUID
+    ) -> bool: ...
+
+    async def reset_to_pending(
+        self, session: AsyncSession, namespace_id: uuid.UUID, file_id: uuid.UUID
+    ) -> bool: ...
+
 
 class StorageDeletionStore(Protocol):
     async def insert(

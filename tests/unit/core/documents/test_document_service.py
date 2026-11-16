@@ -26,6 +26,7 @@ from qumind.core.documents.schemas import (
     DocumentOutcome,
     DocumentUpsert,
     DocumentUpsertResult,
+    IndexFollowUp,
     PathSegment,
 )
 from qumind.core.documents.service import DocumentService
@@ -109,7 +110,7 @@ async def test_first_put_creates_pending_document_and_requests_indexing(h: Harne
     result = await h.put("hello")
 
     assert result.outcome is DocumentOutcome.CREATED
-    assert result.should_index is True
+    assert isinstance(result.follow_up, IndexFollowUp)
     assert result.status is DocumentStatus.PENDING
     assert h.only_doc().content_hash == hash_text("hello")
 
@@ -118,7 +119,7 @@ async def test_create_without_content_stays_pending_and_is_not_indexed(h: Harnes
     result = await h.put(None)
 
     assert result.outcome is DocumentOutcome.CREATED
-    assert result.should_index is False
+    assert result.follow_up is None
     assert h.only_doc().content_hash is None
 
 
@@ -130,7 +131,7 @@ async def test_unchanged_content_hash_on_indexed_document_is_noop(h: Harness) ->
     result = await h.put("hello")
 
     assert result.outcome is DocumentOutcome.UNCHANGED
-    assert result.should_index is False
+    assert result.follow_up is None
     assert h.only_doc().status == DocumentStatus.INDEXED
     assert h.only_doc().updated_at == before
 
@@ -144,7 +145,7 @@ async def test_metadata_change_does_not_request_reindex(h: Harness) -> None:
     )
 
     assert result.outcome is DocumentOutcome.METADATA_CHANGED
-    assert result.should_index is False
+    assert result.follow_up is None
     assert h.only_doc().status == DocumentStatus.INDEXED
     assert h.only_doc().path == [PathSegment(key="u1", title="Unit", sort_order=1).model_dump()]
     assert h.only_doc().metadata_ == {"a": 1}
@@ -158,7 +159,7 @@ async def test_content_change_resets_to_pending_and_requests_indexing(h: Harness
     result = await h.put("changed")
 
     assert result.outcome is DocumentOutcome.CONTENT_CHANGED
-    assert result.should_index is True
+    assert isinstance(result.follow_up, IndexFollowUp)
     assert h.only_doc().status == DocumentStatus.PENDING
     assert h.only_doc().index_error is None
     assert h.only_doc().indexed_content_hash == hash_text("hello")
@@ -176,7 +177,7 @@ async def test_same_content_on_failed_document_returns_reindex_queued(
     result = await h.put(content)
 
     assert result.outcome is DocumentOutcome.REINDEX_QUEUED
-    assert result.should_index is True
+    assert isinstance(result.follow_up, IndexFollowUp)
     assert result.status is DocumentStatus.PENDING
     assert doc.index_error is None
 
@@ -237,7 +238,7 @@ async def test_stale_put_on_failed_document_is_ignored(h: Harness) -> None:
     result = await h.put("hello", source_updated_at=T0 - timedelta(seconds=1))
 
     assert result.outcome is DocumentOutcome.STALE_IGNORED
-    assert result.should_index is False
+    assert result.follow_up is None
     assert doc.status == DocumentStatus.FAILED
     assert doc.index_error == {"code": "x"}
 
@@ -572,7 +573,7 @@ async def test_attach_file_stores_upload_as_current_source(h: Harness) -> None:
 
     (current,) = h.current_files()
     assert result.outcome is DocumentOutcome.CONTENT_CHANGED
-    assert result.should_index is True
+    assert isinstance(result.follow_up, IndexFollowUp)
     assert result.content_hash == hash_bytes(data)
     assert h.only_doc().content_hash == hash_bytes(data)
     assert (current.origin, current.mime_type, current.size_bytes, current.status) == (
@@ -634,7 +635,7 @@ async def test_upload_with_same_hash_as_current_writes_nothing(h: Harness) -> No
     result = await h.attach(b"same bytes", "text/plain")
 
     assert result.outcome is DocumentOutcome.UNCHANGED
-    assert result.should_index is False
+    assert result.follow_up is None
     assert "put" not in h.events
     assert len(h.store.objects) == 1
     assert len(h.files.rows) == 1
@@ -650,7 +651,7 @@ async def test_upload_with_same_hash_on_failed_document_returns_reindex_queued(
     result = await h.attach(b"same bytes", "text/plain")
 
     assert result.outcome is DocumentOutcome.REINDEX_QUEUED
-    assert result.should_index is True
+    assert isinstance(result.follow_up, IndexFollowUp)
     assert len(h.store.objects) == 1
     assert h.only_doc().status == DocumentStatus.PENDING.value
 
