@@ -1,18 +1,36 @@
-"""Collection, document, and storage-deletion data access.
+"""Collection, document, file, chunk, and storage-deletion data access.
 
 Takes a session from the unit of work; never opens transactions. Every method names the
-owning ``namespace_id`` and filters by it, in addition to RLS.
+owning ``namespace_id`` and filters by it, in addition to RLS. The one exception is
+``ChunkRepo.embedding_column_dimensions``, which reads the system catalog, not a table row.
 """
 
+import math
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Text,
+    cast,
+    delete,
+    func,
+    insert,
+    literal,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
+from qumind.core.documents.errors import NonFiniteEmbedding
 from qumind.core.documents.models import (
+    EMBEDDING_DIMENSIONS,
+    Chunk,
     Collection,
     Document,
     DocumentFile,
@@ -20,8 +38,14 @@ from qumind.core.documents.models import (
     DocumentFileStatus,
     DocumentStatus,
     StorageDeletion,
+    Vector,
 )
-from qumind.core.documents.schemas import DocumentChanges
+from qumind.core.documents.schemas import DocumentChanges, NewChunk
+from qumind.core.llm.errors import DimensionSource, EmbeddingDimensionMismatch
+
+# Rows per multi-row INSERT. 14 parameters per row keeps a batch far below asyncpg's 32767
+# bind limit, and a 1024-dim text literal is ~20 KB, so a batch stays near 2 MB.
+CHUNK_INSERT_BATCH_SIZE: Final = 100
 
 
 class CollectionRepo:
@@ -278,6 +302,163 @@ class DocumentFileRepo:
             .order_by(DocumentFile.superseded_at.asc().nulls_last(), DocumentFile.created_at)
         )
         return list((await session.execute(stmt)).scalars())
+
+
+class ChunkRepo:
+    """Chunk sets per document version (B17): ``content_hash`` names the source version.
+
+    Vectors are bound as pgvector text literals cast to ``vector(N)`` in SQL, so no client
+    codec (and no numpy) is needed. Reads never load ``embedding`` (it is deferred with
+    ``raiseload``); vector search lives in ``core/retrieval``.
+    """
+
+    def __init__(self, *, insert_batch_size: int = CHUNK_INSERT_BATCH_SIZE) -> None:
+        if insert_batch_size < 1:
+            msg = f"insert_batch_size must be positive, got {insert_batch_size}"
+            raise ValueError(msg)
+        self._batch_size = insert_batch_size
+
+    async def insert_version(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        *,
+        collection_id: uuid.UUID,
+        document_id: uuid.UUID,
+        content_hash: str,
+        embedding_model: str,
+        chunks: Sequence[NewChunk],
+    ) -> list[uuid.UUID]:
+        """Insert one version's chunks, one multi-row ``INSERT`` per batch; ids in input order.
+
+        Every row gets the same ``embedding_model``, so one set never mixes models.
+        ``collection_id`` must be the document's collection (the caller reads it from the
+        document row; the composite FK rejects any other). Raises
+        ``EmbeddingDimensionMismatch`` before writing anything if a vector does not fit the
+        column, and ``NonFiniteEmbedding`` if any vector holds NaN or +/-inf.
+        """
+        for chunk in chunks:
+            _require_column_dimensions(chunk.embedding)
+            _require_finite(chunk.ordinal, chunk.embedding)
+        ids = [uuid.uuid4() for _ in chunks]
+        rows = [
+            {
+                "id": chunk_id,
+                "namespace_id": namespace_id,
+                "collection_id": collection_id,
+                "document_id": document_id,
+                "content_hash": content_hash,
+                "ordinal": chunk.ordinal,
+                "text": chunk.text,
+                "token_count": chunk.token_count,
+                "heading_trail": list(chunk.heading_trail),
+                "document_path": list(chunk.document_path),
+                "page_start": chunk.page_start,
+                "page_end": chunk.page_end,
+                "embedding": _vector_param(chunk.embedding),
+                "embedding_model": embedding_model,
+            }
+            for chunk_id, chunk in zip(ids, chunks, strict=True)
+        ]
+        for start in range(0, len(rows), self._batch_size):
+            await session.execute(insert(Chunk).values(rows[start : start + self._batch_size]))
+        return ids
+
+    async def list_version(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        content_hash: str,
+    ) -> list[Chunk]:
+        """One version's chunks by ordinal, without embeddings (accessing one raises)."""
+        stmt = (
+            select(Chunk)
+            .options(defer(Chunk.embedding, raiseload=True))
+            .where(
+                Chunk.namespace_id == namespace_id,
+                Chunk.document_id == document_id,
+                Chunk.content_hash == content_hash,
+            )
+            .order_by(Chunk.ordinal)
+        )
+        return list((await session.execute(stmt)).scalars())
+
+    async def delete_version(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        content_hash: str,
+    ) -> int:
+        """Delete one version's chunks (failed or discarded run cleanup). Returns the count."""
+        stmt = (
+            delete(Chunk)
+            .where(
+                Chunk.namespace_id == namespace_id,
+                Chunk.document_id == document_id,
+                Chunk.content_hash == content_hash,
+            )
+            .returning(Chunk.id)
+        )
+        return len((await session.execute(stmt)).scalars().all())
+
+    async def delete_other_versions(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        keep_content_hash: str,
+    ) -> int:
+        """Delete every chunk of the document except ``keep_content_hash``'s (the swap's
+        cleanup step, in the same transaction as the hash swap). Returns the count.
+        """
+        stmt = (
+            delete(Chunk)
+            .where(
+                Chunk.namespace_id == namespace_id,
+                Chunk.document_id == document_id,
+                Chunk.content_hash != keep_content_hash,
+            )
+            .returning(Chunk.id)
+        )
+        return len((await session.execute(stmt)).scalars().all())
+
+    async def embedding_column_dimensions(self, session: AsyncSession) -> int | None:
+        """The ``chunk.embedding`` column's ``vector(N)`` size from the catalog, for the B3
+        startup check. ``None`` if the column is missing, not a vector, or unsized.
+        """
+        stmt = text(
+            "SELECT a.atttypmod FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid "
+            "WHERE a.attrelid = to_regclass(:table) AND a.attname = :column "
+            "AND NOT a.attisdropped AND t.typname = 'vector'"
+        )
+        params = {"table": Chunk.__tablename__, "column": Chunk.embedding.key}
+        typmod = (await session.execute(stmt, params)).scalar_one_or_none()
+        return typmod if isinstance(typmod, int) and typmod > 0 else None
+
+
+def _require_column_dimensions(embedding: Sequence[float]) -> None:
+    if len(embedding) != EMBEDDING_DIMENSIONS:
+        raise EmbeddingDimensionMismatch(
+            expected=EMBEDDING_DIMENSIONS, actual=len(embedding), source=DimensionSource.DATABASE
+        )
+
+
+def _require_finite(ordinal: int, embedding: Sequence[float]) -> None:
+    if not all(math.isfinite(x) for x in embedding):
+        raise NonFiniteEmbedding(ordinal=ordinal)
+
+
+def _vector_param(embedding: Sequence[float]) -> ColumnElement[Any]:
+    """``CAST(:p::VARCHAR AS vector(N))`` with the pgvector text form ``[x1,x2,...]``.
+
+    ``repr`` gives the shortest round-trip form of each float; pgvector stores float4.
+    Callers must reject non-finite values first (``_require_finite``).
+    """
+    literal_text = "[" + ",".join(repr(float(x)) for x in embedding) + "]"
+    return cast(literal(literal_text, Text()), Vector(EMBEDDING_DIMENSIONS))
 
 
 class StorageDeletionRepo:

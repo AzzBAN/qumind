@@ -1,6 +1,6 @@
 """Document domain errors. HTTP mapping lives in ``api/errors.py`` only."""
 
-from qumind.core.errors import NotFoundError, PayloadTooLargeError
+from qumind.core.errors import InvalidInputError, NotFoundError, PayloadTooLargeError
 
 
 class CollectionNotFound(NotFoundError):  # noqa: N818  # mirrors NamespaceNotFound naming
@@ -18,3 +18,15 @@ class DocumentTooLarge(PayloadTooLargeError):  # noqa: N818
 
     code = "document_too_large"
     default_message = "The document is too large"
+
+
+class NonFiniteEmbedding(InvalidInputError):  # noqa: N818
+    """A chunk embedding holds NaN or +/-inf: rejected before any write. ``data`` names only
+    the chunk ordinal, never vector contents."""
+
+    code = "embedding_not_finite"
+    default_message = "An embedding contains invalid values"
+
+    def __init__(self, *, ordinal: int) -> None:
+        super().__init__(data={"ordinal": ordinal})
+        self.ordinal = ordinal
