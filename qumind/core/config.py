@@ -8,12 +8,13 @@ known hosted-model provider is rejected with a validation error (fail fast at st
 because Qumind only talks to self-hosted OpenAI-compatible servers.
 """
 
+import ipaddress
 from enum import StrEnum
 from pathlib import Path
 from typing import Self
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_EMBEDDING_DIMENSIONS = 1024
@@ -39,6 +40,15 @@ MAX_MODEL_ATTEMPTS = 10
 DEFAULT_MODEL_BACKOFF_MULTIPLIER_S = 0.5
 DEFAULT_MODEL_BACKOFF_MAX_S = 10.0
 DEFAULT_MODEL_BACKOFF_JITTER_S = 0.5
+DEFAULT_FETCH_PORT = 443
+DEFAULT_FETCH_CONNECT_TIMEOUT_S = 5.0
+DEFAULT_FETCH_READ_TIMEOUT_S = 30.0
+DEFAULT_FETCH_TOTAL_TIMEOUT_S = 120.0
+DEFAULT_FETCH_MAX_REDIRECTS = 3
+MAX_FETCH_REDIRECTS = 10
+MAX_FETCH_DNS_THREADS = 64
+DEFAULT_FETCH_MAX_CONCURRENCY = 4
+DEFAULT_FETCH_USER_AGENT = "Qumind-Fetch/1"
 
 HOSTED_MODEL_HOSTS: frozenset[str] = frozenset(
     {
@@ -149,6 +159,55 @@ class ModelRetrySettings(BaseModel):
     backoff_jitter_s: float = Field(default=DEFAULT_MODEL_BACKOFF_JITTER_S, ge=0)
 
 
+class FetchSettings(BaseModel):
+    """Egress policy and limits for server-side HTTP requests to client-supplied URLs (D30).
+
+    Environment: ``QUMIND_FETCH__<FIELD>``; list fields are JSON, e.g. ``[443]``.
+    ``allowed_hosts`` empty means any public host; when set, only those exact host names pass.
+    ``deny_cidrs`` adds to the built-in non-public address checks, never replaces them.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    allowed_ports: tuple[int, ...] = Field(default=(DEFAULT_FETCH_PORT,), min_length=1)
+    deny_cidrs: tuple[str, ...] = ()
+    allowed_hosts: tuple[str, ...] = ()
+    connect_timeout_s: float = Field(default=DEFAULT_FETCH_CONNECT_TIMEOUT_S, gt=0)
+    read_timeout_s: float = Field(default=DEFAULT_FETCH_READ_TIMEOUT_S, gt=0)
+    total_timeout_s: float = Field(default=DEFAULT_FETCH_TOTAL_TIMEOUT_S, gt=0)
+    max_redirects: int = Field(default=DEFAULT_FETCH_MAX_REDIRECTS, ge=0, le=MAX_FETCH_REDIRECTS)
+    max_concurrency: int = Field(default=DEFAULT_FETCH_MAX_CONCURRENCY, ge=1)
+    dns_max_threads: int = Field(
+        default=DEFAULT_FETCH_MAX_CONCURRENCY,
+        ge=1,
+        le=MAX_FETCH_DNS_THREADS,
+        description=(
+            "Threads dedicated to name resolution; abandoned lookups keep theirs until the "
+            "system call returns, so this also caps stuck lookups"
+        ),
+    )
+    user_agent: str = Field(default=DEFAULT_FETCH_USER_AGENT, min_length=1)
+
+    @field_validator("allowed_ports")
+    @classmethod
+    def _check_ports(cls, ports: tuple[int, ...]) -> tuple[int, ...]:
+        if any(not 1 <= port <= MAX_PORT for port in ports):
+            raise ValueError(f"fetch ports must be between 1 and {MAX_PORT}")
+        return ports
+
+    @field_validator("deny_cidrs")
+    @classmethod
+    def _check_cidrs(cls, cidrs: tuple[str, ...]) -> tuple[str, ...]:
+        for cidr in cidrs:
+            ipaddress.ip_network(cidr, strict=False)  # raises ValueError on garbage
+        return cidrs
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _normalize_hosts(cls, hosts: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(h.strip().lower().rstrip(".") for h in hosts)
+
+
 def _is_hosted_host(base_url: str) -> bool:
     host = (urlparse(base_url).hostname or "").lower().rstrip(".")
     return any(host == h or host.endswith(f".{h}") for h in HOSTED_MODEL_HOSTS)
@@ -176,6 +235,8 @@ class Settings(BaseSettings):
     model_retry: ModelRetrySettings = Field(default_factory=ModelRetrySettings)
     embedding_dimensions: int = Field(default=DEFAULT_EMBEDDING_DIMENSIONS, ge=1)
     cost_currency: str = Field(default="USD", min_length=3, max_length=3)
+
+    fetch: FetchSettings = Field(default_factory=FetchSettings)
 
     max_document_bytes: int = Field(default=DEFAULT_MAX_DOCUMENT_BYTES, ge=1)
     max_file_bytes: int = Field(

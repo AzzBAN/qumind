@@ -278,3 +278,56 @@ def test_max_file_bytes_must_be_positive(monkeypatch: pytest.MonkeyPatch) -> Non
 
     with pytest.raises(ValidationError):
         _load()
+
+
+def test_fetch_settings_defaults() -> None:
+    fetch = _load().fetch
+
+    assert fetch.allowed_ports == (443,)
+    assert fetch.deny_cidrs == ()
+    assert fetch.allowed_hosts == ()
+    assert (fetch.connect_timeout_s, fetch.read_timeout_s, fetch.total_timeout_s) == (5, 30, 120)
+    assert fetch.max_redirects == 3
+    assert fetch.max_concurrency == 4
+    assert fetch.dns_max_threads == fetch.max_concurrency
+    assert fetch.user_agent == "Qumind-Fetch/1"
+
+
+def test_fetch_settings_load_from_nested_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_FETCH__ALLOWED_PORTS", "[443, 8443]")
+    monkeypatch.setenv("QUMIND_FETCH__DENY_CIDRS", '["8.8.8.0/24"]')
+    monkeypatch.setenv("QUMIND_FETCH__ALLOWED_HOSTS", '["Files.Example.com"]')
+    monkeypatch.setenv("QUMIND_FETCH__MAX_REDIRECTS", "1")
+    monkeypatch.setenv("QUMIND_FETCH__DNS_MAX_THREADS", "8")
+
+    fetch = _load().fetch
+
+    assert fetch.allowed_ports == (443, 8443)
+    assert fetch.deny_cidrs == ("8.8.8.0/24",)
+    assert fetch.allowed_hosts == ("files.example.com",)
+    assert fetch.max_redirects == 1
+    assert fetch.dns_max_threads == 8
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("DENY_CIDRS", '["not-a-cidr"]'),
+        ("ALLOWED_PORTS", "[0]"),
+        ("ALLOWED_PORTS", "[70000]"),
+        ("ALLOWED_PORTS", "[]"),
+        ("CONNECT_TIMEOUT_S", "0"),
+        ("MAX_CONCURRENCY", "0"),
+        ("DNS_MAX_THREADS", "0"),
+        ("DNS_MAX_THREADS", "65"),
+        ("MAX_REDIRECTS", "-1"),
+        ("MAX_REDIRECTS", "11"),
+    ],
+)
+def test_fetch_settings_reject_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(f"QUMIND_FETCH__{name}", value)
+
+    with pytest.raises(ValidationError):
+        _load()

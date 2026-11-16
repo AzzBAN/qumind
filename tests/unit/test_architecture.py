@@ -163,6 +163,29 @@ def test_layering_check_flags_lower_layer_importing_higher_layer(tmp_path: Path)
     assert [v.rule for v in violations] == ["core-layering"]
 
 
+def test_layering_check_flags_net_importing_a_higher_layer(tmp_path: Path) -> None:
+    root = build(tmp_path, {"core/net/transport.py": "from qumind.core.db import session\n"})
+
+    violations = rules.check_core_layering(root)
+
+    assert [v.rule for v in violations] == ["core-layering"]
+
+
+def test_layering_check_accepts_net_importing_config_and_errors(tmp_path: Path) -> None:
+    root = build(
+        tmp_path,
+        {"core/net/transport.py": imports("config:FetchSettings", "errors:QumindError")},
+    )
+
+    assert_clean(rules.check_core_layering(root))
+
+
+def test_layering_check_accepts_documents_importing_net(tmp_path: Path) -> None:
+    root = build(tmp_path, {"core/documents/fetch.py": imports("net:guarded_transport")})
+
+    assert_clean(rules.check_core_layering(root))
+
+
 def test_layering_check_flags_llm_importing_metering(tmp_path: Path) -> None:
     root = build(tmp_path, {"core/llm/gateway.py": "from qumind.core.metering.service import X\n"})
 
