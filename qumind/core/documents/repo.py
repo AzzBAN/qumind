@@ -133,12 +133,92 @@ class DocumentRepo:
         return (await session.execute(stmt)).scalar_one_or_none()
 
     async def get_by_id(
-        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        for_update: bool = False,
     ) -> Document | None:
         stmt = select(Document).where(
             Document.namespace_id == namespace_id, Document.id == document_id
         )
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         return (await session.execute(stmt)).scalar_one_or_none()
+
+    async def acquire_indexing_lock(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> None:
+        """Transaction-scoped advisory lock serializing indexing steps for one document (§6.5).
+
+        Blocks until any other transaction holding it for the same document ends. The key
+        includes the namespace. Two keys can hash to the same 64-bit lock id, which is
+        possible but negligible and only causes extra serialization, never a wrong result.
+        """
+        key = f"document-index:{namespace_id}:{document_id}"
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key}
+        )
+
+    async def mark_indexed(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        content_hash: str,
+    ) -> bool:
+        """Swap in ``content_hash`` as the served version and mark ``indexed``.
+
+        Only matches while ``content_hash`` is still the document's latest content, so a
+        newer ``PUT`` is never overwritten. ``False`` when nothing matched.
+        """
+        stmt = (
+            update(Document)
+            .where(
+                Document.namespace_id == namespace_id,
+                Document.id == document_id,
+                Document.content_hash == content_hash,
+            )
+            .values(
+                indexed_content_hash=content_hash,
+                status=DocumentStatus.INDEXED.value,
+                index_error=None,
+                updated_at=func.now(),
+            )
+            .returning(Document.id)
+            .execution_options(synchronize_session=False)
+        )
+        return (await session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def mark_failed(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        content_hash: str,
+        index_error: dict[str, Any],
+    ) -> bool:
+        """Set ``failed`` plus ``index_error`` (the served version is left alone).
+
+        Only matches while ``content_hash`` is still the document's latest content.
+        """
+        stmt = (
+            update(Document)
+            .where(
+                Document.namespace_id == namespace_id,
+                Document.id == document_id,
+                Document.content_hash == content_hash,
+            )
+            .values(
+                status=DocumentStatus.FAILED.value, index_error=index_error, updated_at=func.now()
+            )
+            .returning(Document.id)
+            .execution_options(synchronize_session=False)
+        )
+        return (await session.execute(stmt)).scalar_one_or_none() is not None
 
     async def list_by_collection(
         self, session: AsyncSession, namespace_id: uuid.UUID, collection_id: uuid.UUID

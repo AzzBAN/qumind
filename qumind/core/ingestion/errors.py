@@ -62,3 +62,13 @@ class TooManyChunks(QumindError):  # noqa: N818  # name mirrors its stable code
 
     def __init__(self, *, max_chunks: int) -> None:
         super().__init__(data={"max_chunks": max_chunks})
+
+
+class SourceUnavailable(QumindError):  # noqa: N818  # name mirrors its stable code
+    """The stored bytes for the content hash being indexed are missing or do not match it (D25).
+
+    Raised while indexing; the indexing run records ``code`` as the document's ``index_error``.
+    """
+
+    code: ClassVar[str] = "source_unavailable"
+    default_message: ClassVar[str] = "The document source is unavailable"
