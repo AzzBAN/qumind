@@ -190,6 +190,22 @@ class DocumentChanges:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class NewChunk:
+    """One embedded chunk to store for a document version (B17). ``embedding`` must have
+    the ``chunk.embedding`` column's dimension; pages are both set or both ``None``.
+    """
+
+    ordinal: int
+    text: str
+    token_count: int
+    heading_trail: tuple[str, ...]
+    document_path: tuple[str, ...]
+    page_start: int | None
+    page_end: int | None
+    embedding: tuple[float, ...]
+
+
 class StorageDeletionRead(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
