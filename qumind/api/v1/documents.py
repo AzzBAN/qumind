@@ -61,7 +61,7 @@ class DocumentPutResponse(BaseModel):
     )
 
 
-def _respond(result: DocumentUpsertResult) -> DocumentPutResponse:
+def to_put_response(result: DocumentUpsertResult) -> DocumentPutResponse:
     return DocumentPutResponse(
         document=result.document_key, status=result.status, outcome=result.outcome
     )
@@ -110,7 +110,7 @@ async def put_document(
     documents: Annotated[DocumentOperations, Depends(get_documents)],
 ) -> DocumentPutResponse:
     result = await documents.put_document(client_app.id, namespace, collection, document, body)
-    return _respond(result)
+    return to_put_response(result)
 
 
 @router.delete(

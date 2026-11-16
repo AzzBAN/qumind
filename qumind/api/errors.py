@@ -20,6 +20,7 @@ from qumind.core.errors import (
     PayloadTooLargeError,
     QumindError,
 )
+from qumind.core.ingestion.errors import UnsupportedMediaType
 from qumind.core.observability import get_logger
 
 REQUEST_ID_HEADER = "X-Request-Id"
@@ -29,6 +30,7 @@ JSON_INVALID_TYPE = "json_invalid"
 # Ordered: first match wins, so subclasses must precede their bases.
 _STATUS_BY_ERROR: tuple[tuple[type[QumindError], int], ...] = (
     (InvalidApiKey, HTTPStatus.UNAUTHORIZED),
+    (UnsupportedMediaType, HTTPStatus.UNSUPPORTED_MEDIA_TYPE),
     (NotFoundError, HTTPStatus.NOT_FOUND),
     (ConflictError, HTTPStatus.CONFLICT),
     (PayloadTooLargeError, HTTPStatus.REQUEST_ENTITY_TOO_LARGE),

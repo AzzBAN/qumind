@@ -20,6 +20,20 @@ class DocumentTooLarge(PayloadTooLargeError):  # noqa: N818
     default_message = "The document is too large"
 
 
+class FileTooLarge(PayloadTooLargeError):  # noqa: N818
+    """An uploaded file over ``max_file_bytes`` (D19): rejected, never truncated."""
+
+    code = "file_too_large"
+    default_message = "The file is too large"
+
+
+class EmptyFile(InvalidInputError):  # noqa: N818
+    """An uploaded file with no bytes can't be a content source."""
+
+    code = "empty_file"
+    default_message = "The file is empty"
+
+
 class NonFiniteEmbedding(InvalidInputError):  # noqa: N818
     """A chunk embedding holds NaN or +/-inf: rejected before any write. ``data`` names only
     the chunk ordinal, never vector contents."""

@@ -8,6 +8,7 @@ class FakeFileStore:
         self.objects: dict[str, bytes] = {}
         self.events = events if events is not None else []
         self.fail_on_put = False
+        self.fail_on_delete = False
 
     async def put(self, key: str, data: bytes) -> None:
         self.events.append("put")
@@ -23,5 +24,8 @@ class FakeFileStore:
             raise StoredFileMissing from e
 
     async def delete_prefix(self, prefix: str) -> None:
+        if self.fail_on_delete:
+            msg = "storage offline"
+            raise OSError(msg)
         for key in [k for k in self.objects if k.startswith(prefix + "/") or k == prefix]:
             del self.objects[key]

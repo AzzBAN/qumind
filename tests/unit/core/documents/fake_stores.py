@@ -198,6 +198,39 @@ class FakeDeletions:
         self.rows.append(row)
         return row
 
+    async def get(
+        self, session: AsyncSession, namespace_id: uuid.UUID, deletion_id: uuid.UUID
+    ) -> StorageDeletion | None:
+        return next(
+            (r for r in self.rows if r.id == deletion_id and r.namespace_id == namespace_id), None
+        )
+
+    async def record_failure(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        deletion_id: uuid.UUID,
+        *,
+        error: str,
+        next_attempt_at: datetime,
+    ) -> StorageDeletion | None:
+        row = await self.get(session, namespace_id, deletion_id)
+        if row is None:
+            return None
+        row.attempts += 1
+        row.last_error = error
+        row.next_attempt_at = next_attempt_at
+        return row
+
+    async def delete(
+        self, session: AsyncSession, namespace_id: uuid.UUID, deletion_id: uuid.UUID
+    ) -> bool:
+        row = await self.get(session, namespace_id, deletion_id)
+        if row is None:
+            return False
+        self.rows.remove(row)
+        return True
+
 
 class FakeFiles:
     """In-memory ``DocumentFileStore``; ``events`` is shared with the other fakes for ordering."""

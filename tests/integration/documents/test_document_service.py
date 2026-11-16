@@ -39,7 +39,7 @@ from tests.integration.seeding import (
 pytestmark = pytest.mark.integration
 
 STORE = FakeFileStore()
-SVC = DocumentService(max_document_bytes=1000, file_store=STORE)
+SVC = DocumentService(max_document_bytes=1000, max_file_bytes=1000, file_store=STORE)
 COLLECTIONS = CollectionRepo()
 DOCUMENTS = DocumentRepo()
 DELETIONS = StorageDeletionRepo()

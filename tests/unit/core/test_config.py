@@ -4,7 +4,14 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from qumind.core.config import ChunkingSettings, Env, ModelRole, Settings, StructuredOutputMode
+from qumind.core.config import (
+    DEFAULT_MAX_FILE_BYTES,
+    ChunkingSettings,
+    Env,
+    ModelRole,
+    Settings,
+    StructuredOutputMode,
+)
 
 _REQUIRED = {
     "QUMIND_DATABASE_URL": "postgresql+asyncpg://app:x@localhost:5432/qumind",
@@ -251,3 +258,23 @@ def test_chunking_rejects_inconsistent_bounds(
         ChunkingSettings(
             min_tokens=min_tokens, max_tokens=max_tokens, overlap_tokens=overlap_tokens
         )
+
+
+def test_max_file_bytes_defaults_below_request_body_limit() -> None:
+    settings = _load()
+
+    assert settings.max_file_bytes == DEFAULT_MAX_FILE_BYTES
+    assert settings.max_file_bytes < settings.max_request_body_bytes
+
+
+def test_max_file_bytes_is_read_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_MAX_FILE_BYTES", "1234")
+
+    assert _load().max_file_bytes == 1234
+
+
+def test_max_file_bytes_must_be_positive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_MAX_FILE_BYTES", "0")
+
+    with pytest.raises(ValidationError):
+        _load()
