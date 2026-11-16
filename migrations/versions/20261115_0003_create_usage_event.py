@@ -10,7 +10,7 @@ Spec §6.3, plan D20, D22, P1-17.
 * ``document_id`` has NO foreign key (ledger: CASCADE would delete history, SET NULL would
   violate the CHECK, RESTRICT would block document deletes). ``document_key`` and
   ``collection_key`` are text snapshots (D22).
-* ``job_id`` has no foreign key yet; migration 0007 adds ``job_id -> job.id``.
+* ``job_id`` has no foreign key yet; migration 0008 adds ``job_id -> job.id``.
 * ``namespace_id`` FK is ON DELETE RESTRICT. Purge (spec §6.13) deletes usage rows
   explicitly first, as the privileged role with ``app.namespace_id`` set (FORCE RLS applies
   to the owner too); the final namespace delete is then an invariant check that no ledger
