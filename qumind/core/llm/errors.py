@@ -1,5 +1,6 @@
 """Gateway domain errors. Messages are client-safe: never server bodies, prompts, or URLs."""
 
+from enum import StrEnum
 from typing import ClassVar
 
 from qumind.core.config import ModelRole
@@ -48,6 +49,39 @@ class ModelResponseInvalid(QumindError):  # noqa: N818  # parallels ModelUnavail
     def __init__(self, role: ModelRole) -> None:
         super().__init__(data={"role": role.value})
         self.role = role
+
+
+class DimensionSource(StrEnum):
+    """What disagreed with the configured embedding size."""
+
+    MODEL = "model"
+    DATABASE = "database"
+
+
+class EmbeddingDimensionMismatch(ConfigurationError):  # noqa: N818  # parallels ModelUnavailable
+    """Vector sizes disagree: the embedder's output or the ``chunk.embedding`` column vs the
+    configured ``QUMIND_EMBEDDING_DIMENSIONS`` (plan B3). A deployment fault, never retried.
+
+    ``source`` names what disagreed with ``expected``: ``model`` (the embedder's output) or
+    ``database`` (the column; ``actual`` is ``None`` when it is missing or unsized). ``data``
+    never names the model or the server.
+    """
+
+    code: ClassVar[str] = "embedding_dimension_mismatch"
+    default_message: ClassVar[str] = "The embedding model does not match the configured size"
+
+    def __init__(self, *, expected: int, actual: int | None, source: DimensionSource) -> None:
+        super().__init__(
+            data={
+                "role": ModelRole.EMBEDDER.value,
+                "expected": expected,
+                "actual": actual,
+                "source": source.value,
+            }
+        )
+        self.expected = expected
+        self.actual = actual
+        self.source = source
 
 
 class StructuredOutputError(QumindError):
