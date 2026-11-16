@@ -194,7 +194,7 @@ async def test_document_id_has_no_foreign_key(migrated_db: DbUrls) -> None:
             .scalars()
             .all()
         )
-    # Only namespace_id has a FK (job_id's FK arrives in migration 0007).
+    # Only namespace_id has a FK (job_id's FK arrives in migration 0008).
     assert fks == ["namespace_id"]
 
 

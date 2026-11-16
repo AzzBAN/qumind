@@ -1,6 +1,6 @@
 """``usage_event`` ledger row (spec §6.3, D20, D22; see migration 0003).
 
-One row per model call. ``document_id`` and (until migration 0007) ``job_id`` deliberately
+One row per model call. ``document_id`` and (until migration 0008) ``job_id`` deliberately
 have no foreign key, so the ledger survives document deletes. Cost is an integer
 (``cost_micros``), never a float or numeric.
 
@@ -112,7 +112,7 @@ class UsageEvent(UUIDPrimaryKeyMixin, Base):
         _UsageSourceType(),
         nullable=False,
     )
-    # FK to job.id is added in migration 0007 (the job table does not exist yet).
+    # FK to job.id is added in migration 0008 (the job table does not exist yet).
     job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     job_attempt: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # No FK: ledger semantics (D20). Keys are snapshots (D22).
