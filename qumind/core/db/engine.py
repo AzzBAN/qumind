@@ -43,6 +43,8 @@ def create_engine(url: SecretStr, *, pool_size: int = DEFAULT_POOL_SIZE) -> Asyn
         pool_size=pool_size,
         max_overflow=DEFAULT_MAX_OVERFLOW,
         pool_pre_ping=True,
+        # Keep bound parameters (chunk text, vector literals) out of exception strings.
+        hide_parameters=True,
     )
     event.listen(engine.sync_engine.pool, "reset", _reset_session_state)
     return engine
