@@ -12,11 +12,14 @@ from pydantic import SecretStr
 from qumind.api.app import create_app
 from qumind.core.auth.keys import generate_key
 from qumind.core.auth.service import AuthService
+from qumind.core.config import TopicSettings
 from qumind.core.db.session import Database
 from qumind.core.documents.service import DocumentService
 from qumind.core.ingestion.commands import DocumentCommands
+from qumind.core.ingestion.reads import CollectionReads
 from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.tenancy.commands import NamespaceCommands
+from qumind.core.topics.service import TopicService
 from tests.fakes.file_store import FakeFileStore
 from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine, seed_api_key, seed_client_app
@@ -66,6 +69,7 @@ def commands(
     return DocumentCommands(
         app_db,
         DocumentService(
+            topics=TopicService(TopicSettings()),
             max_document_bytes=MAX_DOCUMENT_BYTES,
             max_file_bytes=MAX_FILE_BYTES,
             file_store=file_store,
@@ -81,6 +85,7 @@ def _build_app(app_db: Database, commands: DocumentCommands) -> FastAPI:
         readiness=[],
         namespaces=NamespaceCommands(app_db),
         documents=commands,
+        reads=CollectionReads(app_db),
     )
 
 

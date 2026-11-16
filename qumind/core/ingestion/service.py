@@ -8,10 +8,13 @@ short phases, so no database transaction is ever open while files are read or mo
    and its current source row, and apply the no-op checks.
 2. **Build** (no transaction): read the source bytes from the file store, check their SHA-256
    against ``expected_hash``, parse by the row's ``mime_type``, chunk in a worker thread,
-   and embed. Source objects are immutable, so the bytes for ``expected_hash`` stay readable
+   and embed, then extract the document's topics and embed them (spec §6.5 steps 4-5). Source
+   objects are immutable, so the bytes for ``expected_hash`` stay readable
    even if a newer ``PUT`` lands meanwhile.
 3. **Swap** (one fenced transaction): lock the document (advisory lock, then ``FOR UPDATE``),
-   re-check the hashes, insert the new chunks, delete every other version's chunks, and set
+   re-check the hashes, insert the new chunks, merge the topics into the collection (this takes
+   the collection's merge lock, so the lock order is document then collection, and replaces
+   the document's previous topic links), delete every other version's chunks, and set
    ``indexed_content_hash`` and ``status``. The previous version is served until this commit.
    Because the chunks are written inside the swap transaction, a run that lost to a newer
    ``PUT`` writes nothing at all (it is discarded instead of cleaned up).
@@ -36,24 +39,17 @@ write fence, so a purge aborts indexing with ``NamespacePurging``.
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
-from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Final, Protocol
+from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from qumind.core.config import TopicSettings
 from qumind.core.db.rls import RlsContext
 from qumind.core.documents.errors import NonFiniteEmbedding
 from qumind.core.documents.hashing import hash_bytes
-from qumind.core.documents.models import (
-    Collection,
-    Document,
-    DocumentFile,
-    DocumentFileStatus,
-    DocumentStatus,
-)
+from qumind.core.documents.models import Document, DocumentFileStatus, DocumentStatus
 from qumind.core.documents.repo import ChunkRepo, CollectionRepo, DocumentFileRepo, DocumentRepo
 from qumind.core.documents.schemas import NewChunk
 from qumind.core.documents.storage import FileStore, StoredFileMissing
@@ -67,19 +63,37 @@ from qumind.core.ingestion.errors import (
     UnsupportedMediaType,
     index_error_payload,
 )
-from qumind.core.ingestion.parsers import ParsedDocument, parse_document
-from qumind.core.llm.errors import ModelRequestRejected, ModelResponseInvalid, ModelUnavailable
+from qumind.core.ingestion.parsers import parse_document
+from qumind.core.ingestion.ports import (
+    ChunkEmbedder,
+    ChunkStore,
+    CollectionLookup,
+    DocumentChunker,
+    DocumentIndexStore,
+    RecorderFactory,
+    SourceLookup,
+    TopicExtracting,
+    TopicMerger,
+    UnitOfWork,
+    WriteFence,
+)
+from qumind.core.llm.errors import (
+    ModelRequestRejected,
+    ModelResponseInvalid,
+    ModelUnavailable,
+    StructuredOutputError,
+)
 from qumind.core.llm.schemas import Embeddings
-from qumind.core.llm.usage import UsageRecorder
-from qumind.core.metering.schemas import IndexingUsage, UsageSourceRef
+from qumind.core.metering.schemas import IndexingUsage
 from qumind.core.observability import get_logger
 from qumind.core.tenancy.service import acquire_write_fence
+from qumind.core.topics.errors import NonFiniteTopicEmbedding, TopicExtractionFailed
+from qumind.core.topics.schemas import ChunkText, EmbeddedTopics
+from qumind.core.topics.service import TopicService, embed_topics
 
 __all__ = ["IndexOutcome", "IndexResult", "IndexingService"]
 
 _log = get_logger(__name__)
-
-type WriteFence = Callable[[AsyncSession, uuid.UUID], Awaitable[None]]
 
 # Errors about this document's content or its model calls: recorded as ``index_error`` and
 # the document is marked ``failed``. Anything else propagates (see module docstring).
@@ -89,6 +103,9 @@ _DOCUMENT_FAILURES: Final = (
     TooManyChunks,
     SourceUnavailable,
     NonFiniteEmbedding,
+    NonFiniteTopicEmbedding,
+    TopicExtractionFailed,
+    StructuredOutputError,
     ModelUnavailable,
     ModelRequestRejected,
     ModelResponseInvalid,
@@ -122,101 +139,13 @@ class IndexResult:
     error_code: str | None = None
 
 
-class UnitOfWork(Protocol):
-    def unit_of_work(self, context: RlsContext) -> AbstractAsyncContextManager[AsyncSession]: ...
+@dataclass(frozen=True, slots=True)
+class _Built:
+    """Phase 2 output: chunks with their embeddings, and the document's embedded topics."""
 
-
-class RecorderFactory(Protocol):
-    def recorder_for(self, source: UsageSourceRef) -> UsageRecorder: ...
-
-
-class DocumentIndexStore(Protocol):
-    async def get_by_id(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        document_id: uuid.UUID,
-        *,
-        for_update: bool = False,
-    ) -> Document | None: ...
-
-    async def acquire_indexing_lock(
-        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
-    ) -> None: ...
-
-    async def mark_indexed(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        document_id: uuid.UUID,
-        *,
-        content_hash: str,
-    ) -> bool: ...
-
-    async def mark_failed(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        document_id: uuid.UUID,
-        *,
-        content_hash: str,
-        index_error: dict[str, Any],
-    ) -> bool: ...
-
-
-class CollectionLookup(Protocol):
-    async def get_by_id(
-        self, session: AsyncSession, namespace_id: uuid.UUID, collection_id: uuid.UUID
-    ) -> Collection | None: ...
-
-
-class SourceLookup(Protocol):
-    async def get_current(
-        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
-    ) -> DocumentFile | None: ...
-
-
-class ChunkStore(Protocol):
-    async def insert_version(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        *,
-        collection_id: uuid.UUID,
-        document_id: uuid.UUID,
-        content_hash: str,
-        embedding_model: str,
-        chunks: Sequence[NewChunk],
-    ) -> list[uuid.UUID]: ...
-
-    async def delete_version(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        document_id: uuid.UUID,
-        content_hash: str,
-    ) -> int: ...
-
-    async def delete_other_versions(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        document_id: uuid.UUID,
-        *,
-        keep_content_hash: str,
-    ) -> int: ...
-
-
-class ChunkEmbedder(Protocol):
-    async def embed(self, texts: Sequence[str], *, recorder: UsageRecorder) -> Embeddings: ...
-
-
-class DocumentChunker(Protocol):
-    """Synchronous and CPU-bound; the service calls it through ``asyncio.to_thread``."""
-
-    def chunk(
-        self, document: ParsedDocument, *, document_path: Sequence[str] = ()
-    ) -> tuple[Chunk, ...]: ...
+    chunks: tuple[Chunk, ...]
+    embeddings: Embeddings
+    topics: EmbeddedTopics
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +167,8 @@ class IndexingService:
         embedder: ChunkEmbedder,
         chunker: DocumentChunker,
         recorders: RecorderFactory,
+        topic_extractor: TopicExtracting,
+        topics: TopicMerger | None = None,
         documents: DocumentIndexStore | None = None,
         collections: CollectionLookup | None = None,
         files: SourceLookup | None = None,
@@ -249,6 +180,8 @@ class IndexingService:
         self._embedder = embedder
         self._chunker = chunker
         self._recorders = recorders
+        self._topic_extractor = topic_extractor
+        self._topics: TopicMerger = topics or TopicService(TopicSettings())
         self._documents: DocumentIndexStore = documents or DocumentRepo()
         self._collections: CollectionLookup = collections or CollectionRepo()
         self._files: SourceLookup = files or DocumentFileRepo()
@@ -267,9 +200,8 @@ class IndexingService:
         if isinstance(plan, IndexResult):
             return plan
         try:
-            chunks = await self._build_chunks(plan, expected_hash)
-            embeddings = await self._embed(plan, chunks)
-            return await self._swap(namespace_id, document_id, expected_hash, chunks, embeddings)
+            built = await self._build(plan, expected_hash)
+            return await self._swap(namespace_id, document_id, expected_hash, built)
         except _DOCUMENT_FAILURES as error:
             if not _is_parked(error, is_final_attempt=is_final_attempt):
                 raise
@@ -343,9 +275,15 @@ class IndexingService:
             raise NoExtractableText(plan.mime_type, page_count=parsed.page_count)
         return chunks
 
-    async def _embed(self, plan: _Plan, chunks: Sequence[Chunk]) -> Embeddings:
+    async def _build(self, plan: _Plan, expected_hash: str) -> _Built:
+        chunks = await self._build_chunks(plan, expected_hash)
         recorder = self._recorders.recorder_for(plan.usage)
-        return await self._embedder.embed([c.text for c in chunks], recorder=recorder)
+        embeddings = await self._embedder.embed([c.text for c in chunks], recorder=recorder)
+        extraction = await self._topic_extractor.extract(
+            [ChunkText(ordinal=c.ordinal, text=c.text) for c in chunks], recorder=recorder
+        )
+        topics = await embed_topics(extraction.topics, self._embedder, recorder=recorder)
+        return _Built(chunks=chunks, embeddings=embeddings, topics=topics)
 
     # Phase 3: swap or fail -----------------------------------------------------------
 
@@ -354,9 +292,9 @@ class IndexingService:
         namespace_id: uuid.UUID,
         document_id: uuid.UUID,
         expected_hash: str,
-        chunks: Sequence[Chunk],
-        embeddings: Embeddings,
+        built: _Built,
     ) -> IndexResult:
+        chunks, embeddings = built.chunks, built.embeddings
         async with self._db.unit_of_work(RlsContext(namespace_id=namespace_id)) as session:
             await self._fence(session, namespace_id)
             await self._documents.acquire_indexing_lock(session, namespace_id, document_id)
@@ -369,7 +307,7 @@ class IndexingService:
             if skipped is not None:
                 # A newer PUT (or a run that finished first) wins; this run wrote nothing.
                 return skipped
-            await self._chunks.insert_version(
+            chunk_ids = await self._chunks.insert_version(
                 session,
                 namespace_id,
                 collection_id=document.collection_id,
@@ -389,6 +327,19 @@ class IndexingService:
                     )
                     for chunk, vector in zip(chunks, embeddings.vectors, strict=True)
                 ],
+            )
+            # Before the old chunks go: the merge drops the document's previous links and
+            # recounts every topic they touched.
+            await self._topics.merge_document_topics(
+                session,
+                namespace_id,
+                collection_id=document.collection_id,
+                document_id=document_id,
+                topics=built.topics,
+                chunk_ids={
+                    chunk.ordinal: chunk_id
+                    for chunk, chunk_id in zip(chunks, chunk_ids, strict=True)
+                },
             )
             await self._chunks.delete_other_versions(
                 session, namespace_id, document_id, keep_content_hash=expected_hash

@@ -45,7 +45,25 @@ class CollectionStore(Protocol):
     ) -> bool: ...
 
 
+class TopicDetacher(Protocol):
+    """Satisfied by ``core.topics.service.TopicService``: drops a document's topic links and
+    recounts their topics, before the document is deleted."""
+
+    async def detach_document(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        *,
+        collection_id: uuid.UUID,
+        document_id: uuid.UUID,
+    ) -> int: ...
+
+
 class DocumentStore(Protocol):
+    async def acquire_indexing_lock(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> None: ...
+
     async def get_by_key(
         self,
         session: AsyncSession,

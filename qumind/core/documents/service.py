@@ -48,6 +48,7 @@ from qumind.core.documents.protocols import (
     DocumentFileStore,
     DocumentStore,
     StorageDeletionStore,
+    TopicDetacher,
     WriteFence,
 )
 from qumind.core.documents.repo import (
@@ -94,6 +95,7 @@ class DocumentService:
         documents: DocumentStore | None = None,
         files: DocumentFileStore | None = None,
         file_store: FileStore,
+        topics: TopicDetacher,
         deletions: StorageDeletionStore | None = None,
         fetch_policy: AddressPolicy | None = None,
         fence: WriteFence = acquire_write_fence,
@@ -112,6 +114,7 @@ class DocumentService:
             url_policy=fetch_policy or AddressPolicy.from_settings(FetchSettings()),
         )
         self._deletions: StorageDeletionStore = deletions or StorageDeletionRepo()
+        self._topics = topics
         self._fence = fence
         self._cleanup = StoredFileCleanup(
             file_store=file_store, deletions=self._deletions, clock=clock
@@ -295,11 +298,14 @@ class DocumentService:
         """Hard delete plus exactly one outbox row for the document's prefix (D18)."""
         await self._fence(session, namespace_id)
         collection = await self._require_collection(session, namespace_id, collection_key)
-        doc = await self._documents.get_by_key(
-            session, namespace_id, collection.id, document_key, for_update=True
-        )
+        doc = await self._documents.get_by_key(session, namespace_id, collection.id, document_key)
         if doc is None:
             raise DocumentNotFound
+        # Same order as the indexing swap: document lock, then (inside detach) collection lock.
+        await self._documents.acquire_indexing_lock(session, namespace_id, doc.id)
+        await self._topics.detach_document(
+            session, namespace_id, collection_id=collection.id, document_id=doc.id
+        )
         if not await self._documents.delete(session, namespace_id, doc.id):
             raise DocumentNotFound
         prefix = storage_prefix(client_app_id, namespace_id, collection.id, doc.id)

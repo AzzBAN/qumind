@@ -13,6 +13,7 @@ from qumind.api.deps import ReadinessCheck
 from qumind.core.auth.errors import InvalidApiKey
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.config import Env, Settings
+from qumind.core.documents.errors import CollectionNotFound
 from qumind.core.documents.models import DocumentStatus
 from qumind.core.documents.schemas import (
     CollectionRead,
@@ -22,9 +23,12 @@ from qumind.core.documents.schemas import (
     DocumentUpsertResult,
     IndexFollowUp,
 )
+from qumind.core.documents.status_repo import FailedDocument
+from qumind.core.ingestion.reads import CollectionStatusRead
 from qumind.core.tenancy.errors import NamespaceNotFound
 from qumind.core.tenancy.models import NamespaceStatus
 from qumind.core.tenancy.schemas import NamespaceRead
+from qumind.core.topics.listing import DEFAULT_PAGE_SIZE, InvalidCursor, TopicPage, TopicSummary
 
 VALID_KEY = "qmk_valid"
 CLIENT_APP_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")
@@ -213,6 +217,53 @@ def make_settings(env: Env = Env.TEST, max_body: int = 1024) -> Settings:
     )
 
 
+class FakeReads:
+    """Scripted collection reads: ``topics`` are served in pages by cursor."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
+        self.topics: list[TopicSummary] = []
+        self.missing: bool = False
+        self.status: CollectionStatusRead = CollectionStatusRead(
+            document_count=6,
+            pending_count=2,
+            indexed_count=3,
+            failed_count=1,
+            chunk_count=40,
+            topic_count=5,
+            embedding_model="embed-v1",
+            last_indexed_at=dt.datetime(2026, 11, 17, 8, 30, tzinfo=dt.UTC),
+            failed_documents=(FailedDocument("bad-doc", "empty_file", "The file has no text"),),
+        )
+
+    async def collection_status(
+        self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str
+    ) -> CollectionStatusRead:
+        self.calls.append(("collection_status", (namespace_key, collection_key)))
+        if self.missing:
+            raise CollectionNotFound
+        return self.status
+
+    async def list_topics(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        *,
+        cursor: str | None = None,
+        limit: int = DEFAULT_PAGE_SIZE,
+    ) -> TopicPage:
+        self.calls.append(("list_topics", (namespace_key, collection_key, cursor, limit)))
+        if self.missing:
+            raise CollectionNotFound
+        if cursor == "bad":
+            raise InvalidCursor
+        start = int(cursor) if cursor else 0
+        items = tuple(self.topics[start : start + limit])
+        more = start + limit < len(self.topics)
+        return TopicPage(items=items, next_cursor=str(start + limit) if more else None)
+
+
 type ClientFactory = Callable[..., httpx.AsyncClient]
 
 
@@ -233,6 +284,7 @@ async def make_client() -> AsyncIterator[ClientFactory]:
             readiness=checks,
             namespaces=FakeNamespaces(),
             documents=FakeDocuments(),
+            reads=FakeReads(),
         )
         factory.app = app  # type: ignore[attr-defined]  # test convenience
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions)

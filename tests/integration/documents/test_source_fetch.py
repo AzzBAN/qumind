@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 from structlog.testing import capture_logs
 
-from qumind.core.config import ChunkingSettings, ModelRetrySettings, ModelRole, ModelRoleSettings
+from qumind.core.config import ChunkingSettings
 from qumind.core.documents.errors import EmptyFile, FileTooLarge
 from qumind.core.documents.hashing import hash_bytes, hash_text
 from qumind.core.documents.schemas import DocumentOutcome, DocumentUpsert, FetchFollowUp
@@ -26,15 +26,20 @@ from qumind.core.ingestion.service import IndexingService, IndexOutcome
 from qumind.core.ingestion.source_fetch import FetchOutcome
 from qumind.core.ingestion.tasks import INDEX_DOCUMENT_TASK, index_job_id
 from qumind.core.llm.embedder import Embedder
-from qumind.core.llm.gateway import ModelGateway
 from qumind.core.metering.service import MeteringService
 from qumind.core.tenancy.errors import NamespacePurging
 from qumind.core.tenancy.models import NamespaceStatus
 from tests.fakes.fetcher import DEFAULT_BODY
-from tests.fakes.model_server import DEFAULT_BASE_URL, DEFAULT_ROLE_MODELS, FakeModelServer
+from tests.fakes.model_server import FakeModelServer
 from tests.integration.conftest import DbUrls
 from tests.integration.documents.fetch_rig import COLLECTION, DOC, MARKDOWN, URL, FetchRig
 from tests.integration.seeding import owner_engine, set_namespace_status
+from tests.integration.topic_stack import (
+    gateway_for,
+    indexing_server,
+    role_models,
+    topic_extractor,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -418,18 +423,17 @@ async def test_index_error_never_contains_url(fetch_rig: FetchRig, error: Except
 
 @pytest.fixture
 async def indexing(fetch_rig: FetchRig) -> AsyncIterator[tuple[IndexingService, FakeModelServer]]:
-    server = FakeModelServer.with_default_models()
-    model = DEFAULT_ROLE_MODELS[ModelRole.EMBEDDER]
-    models = {ModelRole.EMBEDDER: ModelRoleSettings(base_url=DEFAULT_BASE_URL, model=model)}
+    server = indexing_server()
     async with server.client(timeout=None) as client:
-        gateway = ModelGateway(models=models, retry=ModelRetrySettings(), client=client)
+        gateway = gateway_for(client)
         yield (
             IndexingService(
                 db=fetch_rig.db,
                 file_store=fetch_rig.store,
                 embedder=Embedder(gateway, dimensions=1024),
                 chunker=StructureAwareChunker(ChunkingSettings(), max_chunks=100),
-                recorders=MeteringService(fetch_rig.db, models, "USD"),
+                recorders=MeteringService(fetch_rig.db, role_models(), "USD"),
+                topic_extractor=topic_extractor(gateway),
             ),
             server,
         )

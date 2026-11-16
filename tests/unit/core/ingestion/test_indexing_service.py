@@ -2,7 +2,7 @@
 
 import math
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -24,11 +24,19 @@ from qumind.core.documents.models import (
 from qumind.core.documents.schemas import NewChunk
 from qumind.core.ingestion.chunker import StructureAwareChunker
 from qumind.core.ingestion.service import IndexingService, IndexOutcome
-from qumind.core.llm.errors import ModelRequestRejected, ModelUnavailable
+from qumind.core.llm.errors import ModelRequestRejected, ModelUnavailable, StructuredOutputError
 from qumind.core.llm.schemas import Embeddings
 from qumind.core.llm.usage import UsageRecorder
 from qumind.core.metering.schemas import IndexingUsage, UsageSourceRef
 from qumind.core.tenancy.errors import NamespacePurging
+from qumind.core.topics.errors import NonFiniteTopicEmbedding, TopicExtractionFailed
+from qumind.core.topics.schemas import (
+    ChunkText,
+    EmbeddedTopics,
+    ExtractedTopic,
+    TopicExtraction,
+    TopicMergeResult,
+)
 from tests.fakes.file_store import FakeFileStore
 
 NS = uuid.uuid4()
@@ -47,6 +55,7 @@ class World:
     source: DocumentFile | None
     chunks: dict[str, list[NewChunk]] = field(default_factory=dict)
     events: list[str] = field(default_factory=list)
+    merges: list[dict[str, Any]] = field(default_factory=list)
     open_transactions: int = 0
     purging: bool = False
 
@@ -147,6 +156,7 @@ class FakeChunks:
             if not all(math.isfinite(x) for x in chunk.embedding):
                 raise NonFiniteEmbedding(ordinal=chunk.ordinal)
         self.w.chunks[content_hash] = list(chunks)
+        self.w.events.append("insert_chunks")
         return [uuid.uuid4() for _ in chunks]
 
     async def delete_version(
@@ -157,8 +167,67 @@ class FakeChunks:
     async def delete_other_versions(
         self, session: AsyncSession, ns: uuid.UUID, doc: uuid.UUID, *, keep_content_hash: str
     ) -> int:
+        self.w.events.append("delete_other_versions")
         stale = [h for h in self.w.chunks if h != keep_content_hash]
         return sum(len(self.w.chunks.pop(h)) for h in stale)
+
+
+class FakeTopicExtractor:
+    """Answers with three topics citing the first, second, and last chunk."""
+
+    def __init__(self, world: World, *, fail_with: Exception | None = None) -> None:
+        self.w = world
+        self.fail_with = fail_with
+        self.seen: list[tuple[ChunkText, ...]] = []
+
+    async def extract(
+        self, chunks: Sequence[ChunkText], *, recorder: UsageRecorder
+    ) -> TopicExtraction:
+        assert self.w.open_transactions == 0, "model call with a transaction open"
+        if self.fail_with is not None:
+            raise self.fail_with
+        self.seen.append(tuple(chunks))
+        ordinals = [chunks[0].ordinal, chunks[len(chunks) // 2].ordinal, chunks[-1].ordinal]
+        return TopicExtraction(
+            topics=tuple(
+                ExtractedTopic(label=f"T{i}", description=f"D{i}", chunk_ordinals=(o,))
+                for i, o in enumerate(ordinals)
+            ),
+            prompt_ref="extract_topics.v1",
+            window_count=1,
+        )
+
+
+class FakeTopics:
+    """Records what the swap hands to the topic merge."""
+
+    def __init__(self, world: World, *, fail_with: Exception | None = None) -> None:
+        self.w = world
+        self.fail_with = fail_with
+
+    async def merge_document_topics(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        *,
+        collection_id: uuid.UUID,
+        document_id: uuid.UUID,
+        topics: EmbeddedTopics,
+        chunk_ids: Mapping[int, uuid.UUID],
+    ) -> TopicMergeResult:
+        assert self.w.open_transactions == 1, "merge must run inside the swap transaction"
+        self.w.events.append("merge_topics")
+        if self.fail_with is not None:
+            raise self.fail_with
+        self.w.merges.append(
+            {"collection_id": collection_id, "topics": topics, "chunk_ids": dict(chunk_ids)}
+        )
+        return TopicMergeResult(
+            topic_ids=tuple(uuid.uuid4() for _ in topics.topics),
+            created_count=len(topics.topics),
+            linked_count=0,
+            folded_count=0,
+        )
 
 
 class FakeRecorders:
@@ -196,6 +265,8 @@ class Rig:
         source_text: str | None = TEXT,
         nan_vectors: bool = False,
         embed_error: Exception | None = None,
+        extract_error: Exception | None = None,
+        merge_error: Exception | None = None,
     ) -> None:
         collection = Collection(id=uuid.uuid4(), namespace_id=NS, external_key="handbook")
         document = Document(
@@ -225,12 +296,15 @@ class Rig:
             self.store.objects["k/1"] = source_text.encode()
         self.embedder = FakeEmbedder(self.world, nan_vectors=nan_vectors, fail_with=embed_error)
         self.recorders = FakeRecorders()
+        self.extractor = FakeTopicExtractor(self.world, fail_with=extract_error)
         self.service = IndexingService(
             db=FakeDb(self.world),
             file_store=self.store,
             embedder=self.embedder,
             chunker=StructureAwareChunker(ChunkingSettings(), max_chunks=max_chunks),
             recorders=self.recorders,
+            topic_extractor=self.extractor,
+            topics=FakeTopics(self.world, fail_with=merge_error),
             documents=FakeDocuments(self.world),
             collections=FakeCollections(self.world),
             files=FakeFiles(self.world),
@@ -264,7 +338,8 @@ async def test_every_transaction_takes_the_fence_before_the_document_lock() -> N
 
     await rig.run()
 
-    assert rig.world.events == ["fence", "lock", "fence", "lock"]
+    guards = [e for e in rig.world.events if e in {"fence", "lock"}]
+    assert guards == ["fence", "lock", "fence", "lock"]
 
 
 async def test_already_indexed_hash_does_not_read_the_file_or_embed() -> None:
@@ -304,6 +379,15 @@ async def test_document_in_another_namespace_is_missing() -> None:
         ({"max_chunks": 1, "source_text": "# A\n\nx\n\n# B\n\ny\n"}, "too_many_chunks"),
         ({"nan_vectors": True}, "embedding_not_finite"),
         ({"embed_error": ModelUnavailable(ModelRole.EMBEDDER, attempts=3)}, "model_unavailable"),
+        (
+            {"extract_error": TopicExtractionFailed(reason="too_few_topics")},
+            "topic_extraction_failed",
+        ),
+        (
+            {"extract_error": StructuredOutputError(ModelRole.TOPIC_EXTRACTOR, attempts=3)},
+            "structured_output_invalid",
+        ),
+        ({"merge_error": NonFiniteTopicEmbedding()}, "embedding_not_finite"),
         (
             {"embed_error": ModelRequestRejected(ModelRole.EMBEDDER, status_code=422)},
             "model_request_rejected",
@@ -402,3 +486,43 @@ async def test_parallel_winner_makes_failing_loser_report_already_indexed() -> N
 
     assert result.outcome is IndexOutcome.ALREADY_INDEXED
     assert (document.status, document.index_error) == ("indexed", None)
+
+
+async def test_swap_merges_topics_with_chunk_ids_by_ordinal_before_deleting_old_versions() -> None:
+    rig = Rig()
+
+    await rig.run()
+
+    [merge] = rig.world.merges
+    stored = rig.world.chunks[HASH]
+    assert sorted(merge["chunk_ids"]) == [chunk.ordinal for chunk in stored]
+    assert merge["collection_id"] == rig.world.collection.id
+    assert [t.label for t in merge["topics"].topics] == ["T0", "T1", "T2"]
+    assert merge["topics"].embedding_model == "fake-model"
+    events = rig.world.events
+    assert events.index("insert_chunks") < events.index("merge_topics")
+    assert events.index("merge_topics") < events.index("delete_other_versions")
+
+
+async def test_topic_extractor_sees_every_chunk_in_order() -> None:
+    rig = Rig()
+
+    await rig.run()
+
+    [seen] = rig.extractor.seen
+    assert [c.ordinal for c in seen] == [c.ordinal for c in rig.world.chunks[HASH]]
+
+
+async def test_topic_failure_leaves_no_merge_and_marks_document_failed() -> None:
+    rig = Rig(extract_error=TopicExtractionFailed(reason="too_few_topics"))
+
+    result = await rig.run()
+
+    assert result is IndexOutcome.FAILED
+    assert rig.world.merges == []
+    assert rig.world.chunks == {}
+    assert rig.world.document.index_error == {
+        "code": "topic_extraction_failed",
+        "message": "Topics could not be extracted from the document",
+        "data": {"reason": "too_few_topics"},
+    }

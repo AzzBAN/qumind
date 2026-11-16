@@ -12,6 +12,7 @@ from structlog.testing import capture_logs
 
 from qumind.api.app import create_app
 from qumind.core.auth.service import AuthService
+from qumind.core.config import TopicSettings
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
 from qumind.core.documents.repo import ChunkRepo
@@ -20,9 +21,11 @@ from qumind.core.documents.service import DocumentService
 from qumind.core.documents.tasks import DELETE_STORED_FILES_TASK
 from qumind.core.errors import QueueUnavailable
 from qumind.core.ingestion.commands import DocumentCommands
+from qumind.core.ingestion.reads import CollectionReads
 from qumind.core.ingestion.tasks import FETCH_FILE_TASK, INDEX_DOCUMENT_TASK, index_job_id
 from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.tenancy.commands import NamespaceCommands
+from qumind.core.topics.service import TopicService
 from tests.fakes.file_store import FakeFileStore
 from tests.integration.api.conftest import (
     MAX_DOCUMENT_BYTES,
@@ -449,6 +452,7 @@ async def test_enqueue_failure_after_commit_keeps_data_and_logs_without_content(
     commands = DocumentCommands(
         app_db,
         DocumentService(
+            topics=TopicService(TopicSettings()),
             max_document_bytes=MAX_DOCUMENT_BYTES,
             max_file_bytes=MAX_FILE_BYTES,
             file_store=file_store,
@@ -479,4 +483,5 @@ def _app_with(app_db: Database, commands: DocumentCommands) -> FastAPI:
         readiness=[],
         namespaces=NamespaceCommands(app_db),
         documents=commands,
+        reads=CollectionReads(app_db),
     )

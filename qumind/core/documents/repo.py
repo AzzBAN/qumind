@@ -256,6 +256,17 @@ class DocumentRepo:
         )
         return list((await session.execute(stmt)).scalars())
 
+    async def count_by_status(
+        self, session: AsyncSession, namespace_id: uuid.UUID, collection_id: uuid.UUID
+    ) -> dict[DocumentStatus, int]:
+        """Documents of one collection per status; statuses with no document are absent."""
+        stmt = (
+            select(Document.status, func.count())
+            .where(Document.namespace_id == namespace_id, Document.collection_id == collection_id)
+            .group_by(Document.status)
+        )
+        return {DocumentStatus(status): count for status, count in await session.execute(stmt)}
+
     async def insert_if_absent(
         self,
         session: AsyncSession,

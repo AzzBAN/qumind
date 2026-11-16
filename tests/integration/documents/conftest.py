@@ -2,7 +2,7 @@
 
 import pytest
 
-from qumind.core.config import FetchSettings
+from qumind.core.config import FetchSettings, TopicSettings
 from qumind.core.db.session import Database
 from qumind.core.documents.repo import DocumentFileRepo, DocumentRepo
 from qumind.core.documents.service import DocumentService
@@ -11,6 +11,7 @@ from qumind.core.ingestion.commands import DocumentCommands
 from qumind.core.ingestion.source_fetch import SourceFetchService
 from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.net import AddressPolicy
+from qumind.core.topics.service import TopicService
 from tests.fakes.fetcher import FakeFetcher
 from tests.fakes.file_store import FakeFileStore
 from tests.integration.conftest import DbUrls
@@ -36,6 +37,7 @@ async def fetch_rig(app_db: Database, fetch_world: World, migrated_db: DbUrls) -
     queue = InMemoryTaskQueue()
     policy = AddressPolicy.from_settings(FetchSettings())
     documents = DocumentService(
+        topics=TopicService(TopicSettings()),
         max_document_bytes=MAX_BYTES,
         max_file_bytes=MAX_BYTES,
         file_store=store,

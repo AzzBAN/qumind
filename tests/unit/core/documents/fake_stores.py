@@ -24,6 +24,7 @@ __all__ = [
     "FakeDocuments",
     "FakeFileStore",
     "FakeFiles",
+    "FakeTopicDetacher",
 ]
 
 
@@ -85,9 +86,35 @@ class FakeCollections:
         return True
 
 
+class FakeTopicDetacher:
+    """Records ``detach_document`` calls as ``(collection_id, document_id)``."""
+
+    def __init__(self, events: list[str] | None = None) -> None:
+        self.calls: list[tuple[uuid.UUID, uuid.UUID]] = []
+        self._events = events if events is not None else []
+
+    async def detach_document(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        *,
+        collection_id: uuid.UUID,
+        document_id: uuid.UUID,
+    ) -> int:
+        self._events.append("detach_topics")
+        self.calls.append((collection_id, document_id))
+        return 0
+
+
 class FakeDocuments:
-    def __init__(self) -> None:
+    def __init__(self, events: list[str] | None = None) -> None:
         self.rows: dict[uuid.UUID, Document] = {}
+        self._events = events if events is not None else []
+
+    async def acquire_indexing_lock(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> None:
+        self._events.append("document_lock")
 
     async def get_by_key(
         self,

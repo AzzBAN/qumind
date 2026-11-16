@@ -10,7 +10,11 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
 
-from qumind.core.config import ChunkingSettings, ModelRetrySettings, ModelRole, ModelRoleSettings
+from qumind.core.config import (
+    ChunkingSettings,
+    ModelRole,
+    TopicSettings,
+)
 from qumind.core.db.engine import create_engine
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
@@ -24,19 +28,28 @@ from qumind.core.ingestion.chunker import StructureAwareChunker
 from qumind.core.ingestion.service import IndexingService, IndexOutcome, IndexResult
 from qumind.core.llm.embedder import Embedder
 from qumind.core.llm.errors import ModelUnavailable
-from qumind.core.llm.gateway import ModelGateway
 from qumind.core.llm.schemas import Embeddings
+from qumind.core.llm.structured import MAX_REPAIRS
 from qumind.core.llm.usage import UsageRecorder
 from qumind.core.metering.service import MeteringService
 from qumind.core.tenancy.errors import NamespacePurging
+from qumind.core.topics.extractor import TopicExtractor
+from qumind.core.topics.service import TopicService
 from tests.fakes.file_store import FakeFileStore
-from tests.fakes.model_server import DEFAULT_BASE_URL, DEFAULT_ROLE_MODELS, FakeModelServer
+from tests.fakes.model_server import DEFAULT_ROLE_MODELS, FakeModelServer, SchemaViolation
 from tests.integration.conftest import DbUrls
 from tests.integration.seeding import (
     owner_engine,
     seed_client_app,
     seed_namespace,
     set_namespace_status,
+)
+from tests.integration.topic_stack import (
+    EXTRACTOR_MODEL,
+    gateway_for,
+    indexing_server,
+    role_models,
+    topic_extractor,
 )
 
 pytestmark = pytest.mark.integration
@@ -94,6 +107,7 @@ class Rig:
     server: FakeModelServer
     embedder: HookedEmbedder
     documents: DocumentService
+    extractor: TopicExtractor
     service: IndexingService
     superuser_url: str
     ns: uuid.UUID = field(init=False)
@@ -173,16 +187,15 @@ def make_service(
     store: FakeFileStore,
     embedder: HookedEmbedder,
     chunker: StructureAwareChunker,
+    extractor: TopicExtractor,
 ) -> IndexingService:
-    models = {
-        ModelRole.EMBEDDER: ModelRoleSettings(base_url=DEFAULT_BASE_URL, model=EMBEDDER_MODEL)
-    }
     return IndexingService(
         db=db,
         file_store=store,
         embedder=embedder,
         chunker=chunker,
-        recorders=MeteringService(db, models, "USD"),
+        recorders=MeteringService(db, role_models(), "USD"),
+        topic_extractor=extractor,
     )
 
 
@@ -199,20 +212,13 @@ async def world(migrated_db: DbUrls) -> World:
 
 @pytest.fixture
 async def rig(app_db: Database, world: World, migrated_db: DbUrls) -> AsyncIterator[Rig]:
-    server = FakeModelServer.with_default_models()
+    server = indexing_server()
     store = FakeFileStore()
     async with server.client(timeout=None) as client:
-        gateway = ModelGateway(
-            models={
-                ModelRole.EMBEDDER: ModelRoleSettings(
-                    base_url=DEFAULT_BASE_URL, model=EMBEDDER_MODEL
-                )
-            },
-            retry=ModelRetrySettings(),
-            client=client,
-        )
+        gateway = gateway_for(client)
         embedder = HookedEmbedder(Embedder(gateway, dimensions=1024))
         chunker = StructureAwareChunker(ChunkingSettings(), max_chunks=100)
+        extractor = topic_extractor(gateway)
         yield Rig(
             db=app_db,
             world=world,
@@ -220,9 +226,13 @@ async def rig(app_db: Database, world: World, migrated_db: DbUrls) -> AsyncItera
             server=server,
             embedder=embedder,
             documents=DocumentService(
-                max_document_bytes=100_000, max_file_bytes=100_000, file_store=store
+                topics=TopicService(TopicSettings()),
+                max_document_bytes=100_000,
+                max_file_bytes=100_000,
+                file_store=store,
             ),
-            service=make_service(app_db, store, embedder, chunker),
+            extractor=extractor,
+            service=make_service(app_db, store, embedder, chunker, extractor),
             superuser_url=migrated_db.superuser,
         )
 
@@ -247,9 +257,9 @@ async def test_indexing_meters_embed_calls_against_document_and_collection_keys(
 
     async with rig.db.unit_of_work(rig.ctx()) as s:
         rows = (await s.execute(text("SELECT * FROM usage_event"))).mappings().all()
-    assert len(rows) == 1
-    assert (rows[0]["source"], rows[0]["document_id"]) == ("indexing", doc)
-    assert (rows[0]["document_key"], rows[0]["collection_key"]) == (DOC, COLLECTION)
+    assert sorted(r["role"] for r in rows) == ["embedder", "embedder", "topic_extractor"]
+    assert {(r["source"], r["document_id"]) for r in rows} == {("indexing", doc)}
+    assert {(r["document_key"], r["collection_key"]) for r in rows} == {(DOC, COLLECTION)}
 
 
 async def test_unchanged_content_hash_makes_zero_embed_calls(rig: Rig) -> None:
@@ -301,7 +311,9 @@ async def test_previous_version_served_until_swap(rig: Rig) -> None:
 
     result = await rig.index(doc, h2)
 
-    assert seen == [(h1, {h1: seen[0][1][h1]})]  # during the run only v1 chunks, still served
+    # Every model call of the run (chunks, then topics) sees only v1 chunks, still served.
+    assert len(seen) == 2
+    assert all(entry == (h1, {h1: seen[0][1][h1]}) for entry in seen)
     assert result.outcome is IndexOutcome.INDEXED
     assert (await rig.row(doc))["indexed_content_hash"] == h2
     assert list(await rig.chunk_hashes(doc)) == [h2]
@@ -378,7 +390,11 @@ async def test_unparseable_sources_record_their_error_code(
 
 async def test_too_many_chunks_marks_failed_without_truncation(rig: Rig) -> None:
     rig.service = make_service(
-        rig.db, rig.store, rig.embedder, StructureAwareChunker(ChunkingSettings(), max_chunks=1)
+        rig.db,
+        rig.store,
+        rig.embedder,
+        StructureAwareChunker(ChunkingSettings(), max_chunks=1),
+        rig.extractor,
     )
     doc, h1 = await rig.put_hash(TWO_GROUPS)
 
@@ -662,3 +678,102 @@ async def test_open_transaction_probe_sees_an_open_app_transaction(rig: Rig) -> 
         open_count = await rig.open_app_transactions()
 
     assert open_count >= 1
+
+
+# --- topics (plan P1-34) --------------------------------------------------------------
+
+
+def _topic_reply(prefix: str) -> dict[str, object]:
+    return {
+        "topics": [
+            {"label": f"{prefix} {n}", "description": f"About {prefix} {n}.", "chunk_ordinals": [0]}
+            for n in "ABC"
+        ]
+    }
+
+
+async def _topics(rig: Rig) -> dict[str, int]:
+    """``label -> document_count`` of every topic in the namespace."""
+    async with rig.db.unit_of_work(rig.ctx()) as s:
+        rows = await s.execute(text("SELECT label, document_count FROM topic"))
+        return {r.label: r.document_count for r in rows}
+
+
+async def _links_for(rig: Rig, doc: uuid.UUID) -> list[str]:
+    """Labels of the topics linked to the document's chunks, one per link."""
+    async with rig.db.unit_of_work(rig.ctx()) as s:
+        rows = await s.execute(
+            text(
+                "SELECT t.label FROM topic_chunk tc JOIN topic t ON t.id = tc.topic_id "
+                "JOIN chunk c ON c.id = tc.chunk_id WHERE c.document_id = :d ORDER BY t.label"
+            ),
+            {"d": doc},
+        )
+        return [r.label for r in rows]
+
+
+async def test_indexing_links_topics_to_the_chunks_they_cite(rig: Rig) -> None:
+    doc, h1 = await rig.put_hash(MARKDOWN)
+
+    await rig.index(doc, h1)
+
+    assert await _topics(rig) == {"Topic A": 1, "Topic B": 1, "Topic C": 1}
+    assert len(await _links_for(rig, doc)) >= 3
+
+
+async def test_reindex_removes_old_topic_links(rig: Rig) -> None:
+    doc, h1 = await rig.put_hash(MARKDOWN)
+    await rig.index(doc, h1)
+    _, h2 = await rig.put_hash(MARKDOWN_V2)
+    rig.server.script(EXTRACTOR_MODEL, _topic_reply("Respirasi"))
+
+    await rig.index(doc, h2)
+
+    assert set(await _links_for(rig, doc)) == {"Respirasi A", "Respirasi B", "Respirasi C"}
+    counts = await _topics(rig)
+    assert [counts[f"Topic {n}"] for n in "ABC"] == [0, 0, 0]  # kept, but orphaned (A12)
+    assert [counts[f"Respirasi {n}"] for n in "ABC"] == [1, 1, 1]
+
+
+async def test_failed_topic_extraction_keeps_previous_version_and_its_topics(rig: Rig) -> None:
+    doc, h1 = await rig.put_hash(MARKDOWN)
+    await rig.index(doc, h1)
+    _, h2 = await rig.put_hash(MARKDOWN_V2)
+    rig.server.script(EXTRACTOR_MODEL, *[SchemaViolation()] * (MAX_REPAIRS + 1))
+
+    result = await rig.index(doc, h2)
+
+    row = await rig.row(doc)
+    assert (result.outcome, result.error_code) == (IndexOutcome.FAILED, "structured_output_invalid")
+    assert (row["status"], row["indexed_content_hash"]) == ("failed", h1)
+    assert await _topics(rig) == {"Topic A": 1, "Topic B": 1, "Topic C": 1}
+    assert await rig.chunk_hashes(doc) == {h1: (await rig.chunk_hashes(doc))[h1]}
+
+
+async def test_delete_document_detaches_its_topics_and_recounts(rig: Rig) -> None:
+    doc, h1 = await rig.put_hash(MARKDOWN)
+    await rig.index(doc, h1)
+
+    async with rig.db.unit_of_work(rig.ctx()) as s:
+        await rig.documents.delete_document(s, rig.world.app, rig.ns, COLLECTION, DOC)
+
+    assert await _topics(rig) == {"Topic A": 0, "Topic B": 0, "Topic C": 0}
+    assert await rig.scalar("SELECT count(*) FROM topic_chunk") == 0
+
+
+async def test_second_document_with_same_concepts_merges_into_the_same_topics(rig: Rig) -> None:
+    doc, h1 = await rig.put_hash(MARKDOWN)
+    await rig.index(doc, h1)
+    async with rig.db.unit_of_work(rig.ctx()) as s:
+        other = await rig.documents.upsert_document(
+            s,
+            rig.world.app,
+            rig.ns,
+            COLLECTION,
+            "other",
+            DocumentUpsert.model_validate({"content": MARKDOWN_V2}),
+        )
+
+    await rig.index(other.document_id, hash_text(MARKDOWN_V2))
+
+    assert await _topics(rig) == {"Topic A": 2, "Topic B": 2, "Topic C": 2}
