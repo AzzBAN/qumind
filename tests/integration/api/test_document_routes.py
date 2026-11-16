@@ -20,7 +20,7 @@ from qumind.core.documents.service import DocumentService
 from qumind.core.documents.tasks import DELETE_STORED_FILES_TASK
 from qumind.core.errors import QueueUnavailable
 from qumind.core.ingestion.commands import DocumentCommands
-from qumind.core.ingestion.tasks import INDEX_DOCUMENT_TASK, index_job_id
+from qumind.core.ingestion.tasks import FETCH_FILE_TASK, INDEX_DOCUMENT_TASK, index_job_id
 from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.tenancy.commands import NamespaceCommands
 from tests.fakes.file_store import FakeFileStore
@@ -80,6 +80,9 @@ class CommitProbingQueue(InMemoryTaskQueue):
         if name == DELETE_STORED_FILES_TASK:
             sql = "SELECT 1 FROM storage_deletion WHERE id = :k"
             params = {"k": uuid.UUID(args["storage_deletion_id"])}
+        elif name == FETCH_FILE_TASK:
+            sql = "SELECT 1 FROM document_file WHERE id = :k AND status = 'pending'"
+            params = {"k": uuid.UUID(args["file_id"])}
         else:
             # The document row may already be committed by an earlier request, so also require
             # the exact version being indexed to be visible from this separate connection.

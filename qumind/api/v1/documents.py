@@ -54,8 +54,9 @@ class DocumentPutResponse(BaseModel):
     outcome: DocumentOutcome = Field(
         description=(
             "What the request did: `created`, `content_changed`, `reindex_queued`, "
-            "`metadata_changed`, `unchanged`, or `stale_ignored`. Extensible: clients must "
-            "tolerate values they do not know"
+            "`metadata_changed`, `unchanged`, `stale_ignored`, or `fetch_queued` (a URL fetch "
+            "was queued). Extensible: new values may be added, so clients must tolerate "
+            "values they do not know"
         ),
         examples=["created"],
     )

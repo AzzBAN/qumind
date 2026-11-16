@@ -9,10 +9,11 @@ from sqlalchemy import text
 
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
+from qumind.core.documents.repo import DocumentRepo
 from qumind.core.documents.service import CleanupOutcome
 from qumind.core.documents.tasks import DELETE_STORED_FILES_TASK
 from qumind.core.ingestion.commands import DocumentCommands
-from qumind.core.ingestion.tasks import INDEX_DOCUMENT_TASK, index_job_id
+from qumind.core.ingestion.tasks import FETCH_FILE_TASK, INDEX_DOCUMENT_TASK, index_job_id
 from qumind.core.jobs.queue import InMemoryTaskQueue
 from tests.fakes.file_store import FakeFileStore
 from tests.integration.api.conftest import MAX_FILE_BYTES, SeedApp, SeededApp
@@ -572,3 +573,150 @@ async def test_file_cleanup_in_other_namespace_context_deletes_nothing(
     assert outcome is CleanupOutcome.ALREADY_DONE
     assert len(file_store.objects) == 1
     assert len(await _rows(app_db, victim, "SELECT 1 FROM storage_deletion")) == 1
+
+
+FETCH_URL = f"{FILES_URL}/fetch"
+SIGNED_URL = "https://files.example.com/a.md?X-Signature=sekret-token"
+
+
+async def _fetch(
+    api: httpx.AsyncClient, app: SeededApp, url: str = SIGNED_URL, route: str = FETCH_URL
+) -> httpx.Response:
+    return await api.post(route, json={"url": url}, headers=app.headers)
+
+
+async def test_fetch_route_returns_fetch_queued_and_enqueues_fetch_once(
+    api: httpx.AsyncClient, seed_app: SeedApp, queue: CommitProbingQueue
+) -> None:
+    app = await _setup(api, seed_app)
+    await _create_empty_document(api, app)
+
+    first = await _fetch(api, app)
+    second = await _fetch(api, app)
+
+    assert first.status_code == second.status_code == 200
+    assert first.json() == {"document": "doc", "status": "pending", "outcome": "fetch_queued"}
+    assert "sekret-token" not in first.text
+    (task,) = queue.pending
+    assert task.name == FETCH_FILE_TASK
+    assert queue.committed_at_enqueue == [True, True]
+
+
+async def test_fetch_route_http_url_returns_422_invalid_fetch_url(
+    api: httpx.AsyncClient, seed_app: SeedApp, queue: CommitProbingQueue, app_db: Database
+) -> None:
+    app = await _setup(api, seed_app)
+    await _create_empty_document(api, app)
+
+    response = await _fetch(api, app, "http://files.example.com/a.md?X-Signature=sekret-token")
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_fetch_url"
+    assert "sekret-token" not in response.text
+    assert queue.pending == ()
+    assert await _rows(app_db, app, "SELECT 1 FROM document_file") == []
+
+
+async def test_fetch_route_private_ip_literal_returns_422(
+    api: httpx.AsyncClient, seed_app: SeedApp, queue: CommitProbingQueue
+) -> None:
+    app = await _setup(api, seed_app)
+    await _create_empty_document(api, app)
+
+    response = await _fetch(api, app, "https://169.254.169.254/latest/meta-data")
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_fetch_url"
+    assert queue.pending == ()
+
+
+async def test_fetch_route_unknown_document_returns_404(
+    api: httpx.AsyncClient, seed_app: SeedApp, queue: CommitProbingQueue
+) -> None:
+    app = await _setup(api, seed_app)
+
+    response = await _fetch(api, app)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "document_not_found"
+    assert queue.pending == ()
+
+
+async def test_fetch_route_other_namespace_returns_404(
+    api: httpx.AsyncClient, seed_app: SeedApp, queue: CommitProbingQueue, app_db: Database
+) -> None:
+    owner = await _setup(api, seed_app, "a")
+    await _create_empty_document(api, owner)
+    other = await _setup(api, seed_app, "b")
+
+    response = await _fetch(api, other)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "document_not_found"
+    assert queue.pending == ()
+    assert await _rows(app_db, owner, "SELECT 1 FROM document_file") == []
+    assert await _rows(app_db, other, "SELECT 1 FROM document") == []
+
+
+async def test_fetch_route_requires_valid_api_key(api: httpx.AsyncClient) -> None:
+    response = await api.post(
+        FETCH_URL, json={"url": SIGNED_URL}, headers={"Authorization": "Bearer x"}
+    )
+
+    assert response.status_code == 401
+
+
+async def test_fetch_route_in_purging_namespace_returns_404_without_writes(
+    api: httpx.AsyncClient,
+    seed_app: SeedApp,
+    queue: CommitProbingQueue,
+    app_db: Database,
+) -> None:
+    app = await _setup(api, seed_app)
+    await _create_empty_document(api, app)
+    async with app_db.unit_of_work(RlsContext(client_app_id=app.client_app_id)) as s:
+        await s.execute(text("UPDATE namespace SET status = 'purging'"))
+
+    response = await _fetch(api, app)
+
+    assert response.status_code == 404
+    assert queue.pending == ()
+    assert await _rows(app_db, app, "SELECT 1 FROM document_file") == []
+
+
+async def test_fetch_route_frozen_namespace_is_accepted(
+    api: httpx.AsyncClient, seed_app: SeedApp, queue: CommitProbingQueue
+) -> None:
+    app = await _setup(api, seed_app)
+    await _create_empty_document(api, app)
+    assert (await api.post("/v1/namespaces/ns/freeze", headers=app.headers)).status_code == 200
+
+    response = await _fetch(api, app)
+
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "fetch_queued"
+    assert len(queue.pending) == 1
+
+
+async def test_fetch_route_rolled_back_request_enqueues_nothing(
+    api_no_raise: httpx.AsyncClient,
+    api: httpx.AsyncClient,
+    seed_app: SeedApp,
+    queue: CommitProbingQueue,
+    app_db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = await _setup(api, seed_app)
+    await _create_empty_document(api, app)
+
+    async def explode(*_args: object, **_kwargs: object) -> bool:
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(DocumentRepo, "apply_changes", explode)
+
+    response = await _fetch(api_no_raise, app)
+
+    assert response.status_code == 500
+    assert queue.pending == ()
+    assert await _rows(app_db, app, "SELECT 1 FROM document_file") == []

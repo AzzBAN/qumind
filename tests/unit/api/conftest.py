@@ -89,6 +89,7 @@ class FakeDocuments:
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[object, ...]]] = []
         self.attach_error: Exception | None = None
+        self.fetch_error: Exception | None = None
 
     async def put_collection(
         self,
@@ -155,6 +156,27 @@ class FakeDocuments:
             outcome=DocumentOutcome.CONTENT_CHANGED,
             follow_up=IndexFollowUp("h"),
             content_hash="h",
+        )
+
+    async def request_fetch(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        url: str,
+    ) -> DocumentUpsertResult:
+        self.calls.append(("request_fetch", (namespace_key, collection_key, document_key, url)))
+        if self.fetch_error is not None:
+            raise self.fetch_error
+        return DocumentUpsertResult(
+            document_id=uuid.uuid4(),
+            collection_id=uuid.uuid4(),
+            document_key=document_key,
+            status=DocumentStatus.PENDING,
+            outcome=DocumentOutcome.FETCH_QUEUED,
+            follow_up=None,
+            content_hash=None,
         )
 
     async def delete_document(
