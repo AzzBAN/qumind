@@ -18,6 +18,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_EMBEDDING_DIMENSIONS = 1024
 DEFAULT_MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
+DEFAULT_MAX_FILE_BYTES = 8 * 1024 * 1024  # below the body limit, which also covers form overhead
 DEFAULT_MAX_CHUNKS_PER_DOCUMENT = 2000
 DEFAULT_CHUNK_MIN_TOKENS = 300  # spec §6.5 step 2
 DEFAULT_CHUNK_MAX_TOKENS = 800
@@ -177,6 +178,14 @@ class Settings(BaseSettings):
     cost_currency: str = Field(default="USD", min_length=3, max_length=3)
 
     max_document_bytes: int = Field(default=DEFAULT_MAX_DOCUMENT_BYTES, ge=1)
+    max_file_bytes: int = Field(
+        default=DEFAULT_MAX_FILE_BYTES,
+        ge=1,
+        description=(
+            "Largest uploaded file accepted (413 above it, never truncated). Requests are also "
+            "capped by max_request_body_bytes, so a value at or above that cap is never reached"
+        ),
+    )
     max_chunks_per_document: int = Field(default=DEFAULT_MAX_CHUNKS_PER_DOCUMENT, ge=1)
     chunking: ChunkingSettings = Field(default_factory=ChunkingSettings)
     max_request_body_bytes: int = Field(default=DEFAULT_MAX_REQUEST_BODY_BYTES, ge=1)

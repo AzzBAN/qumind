@@ -27,9 +27,10 @@ from qumind.core.documents.schemas import (
     DocumentUpsertResult,
     StorageDeletionRead,
 )
-from qumind.core.documents.service import DocumentService
+from qumind.core.documents.service import CleanupOutcome, DocumentService
 from qumind.core.documents.tasks import DELETE_STORED_FILES_TASK, delete_files_task_args
 from qumind.core.errors import QueueUnavailable
+from qumind.core.ingestion.parsers import resolve_media_type
 from qumind.core.ingestion.tasks import INDEX_DOCUMENT_TASK, index_job_id, index_task_args
 from qumind.core.observability import get_logger
 from qumind.core.tenancy.service import NamespaceService
@@ -108,6 +109,36 @@ class DocumentCommands:
             await self._enqueue_index(namespace_id, result.document_id, result.content_hash)
         return result
 
+    async def attach_file(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        *,
+        data: bytes,
+        content_type: str,
+    ) -> DocumentUpsertResult:
+        """Make an uploaded file the document's content source, then queue indexing.
+
+        The media type is checked against the parser allow-list first (``UnsupportedMediaType``,
+        415), so an unsupported upload opens no transaction.
+        """
+        media_type = resolve_media_type(content_type)
+        async with self._scope(client_app_id, namespace_key) as (session, namespace_id):
+            result = await self._service.attach_file(
+                session,
+                client_app_id,
+                namespace_id,
+                collection_key,
+                document_key,
+                data=data,
+                mime_type=media_type.value,
+            )
+        if result.should_index and result.content_hash is not None:
+            await self._enqueue_index(namespace_id, result.document_id, result.content_hash)
+        return result
+
     async def delete_document(
         self,
         client_app_id: uuid.UUID,
@@ -120,6 +151,19 @@ class DocumentCommands:
                 session, client_app_id, namespace_id, collection_key, document_key
             )
         await self._enqueue_cleanup(deletion)
+
+    async def delete_stored_files(
+        self, namespace_id: uuid.UUID, storage_deletion_id: uuid.UUID
+    ) -> CleanupOutcome:
+        """Worker entry for the ``delete_stored_files`` task (D18).
+
+        Runs in the task's own namespace context (``app.namespace_id`` only, D24). A failed delete
+        is recorded on the outbox row and committed here, so the sweeper retries it later.
+        """
+        async with self._database.unit_of_work(RlsContext(namespace_id=namespace_id)) as session:
+            return await self._service.delete_stored_files(
+                session, namespace_id, storage_deletion_id
+            )
 
     async def _enqueue_index(
         self, namespace_id: uuid.UUID, document_id: uuid.UUID, content_hash: str

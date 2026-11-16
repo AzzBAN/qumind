@@ -6,8 +6,14 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from qumind.core.documents.errors import CollectionNotFound, DocumentNotFound, DocumentTooLarge
-from qumind.core.documents.hashing import hash_text
+from qumind.core.documents.errors import (
+    CollectionNotFound,
+    DocumentNotFound,
+    DocumentTooLarge,
+    EmptyFile,
+    FileTooLarge,
+)
+from qumind.core.documents.hashing import hash_bytes, hash_text
 from qumind.core.documents.models import (
     Document,
     DocumentFile,
@@ -38,6 +44,7 @@ APP = uuid.uuid4()
 SESSION = cast(AsyncSession, object())  # fakes never touch the session
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 MAX_BYTES = 100
+MAX_FILE_BYTES = 400
 
 
 class Harness:
@@ -51,6 +58,7 @@ class Harness:
         self.store = FakeFileStore(self.events)
         self.service = DocumentService(
             max_document_bytes=MAX_BYTES,
+            max_file_bytes=MAX_FILE_BYTES,
             collections=self.collections,
             documents=self.documents,
             files=self.files,
@@ -70,6 +78,13 @@ class Harness:
         body = dict(kw) if content is None else {"content": content, **kw}
         return await self.service.upsert_document(
             SESSION, APP, NS, "c", key, DocumentUpsert.model_validate(body)
+        )
+
+    async def attach(
+        self, data: bytes = b"%PDF-1.7 body", mime_type: str = "application/pdf", key: str = "d"
+    ) -> DocumentUpsertResult:
+        return await self.service.attach_file(
+            SESSION, APP, NS, "c", key, data=data, mime_type=mime_type
         )
 
     def current_files(self) -> list[DocumentFile]:
@@ -547,3 +562,187 @@ async def test_content_type_change_alone_does_not_reindex_or_write(h: Harness) -
 
     assert result.outcome is DocumentOutcome.UNCHANGED
     assert h.current_files()[0].mime_type == "text/markdown"
+
+
+async def test_attach_file_stores_upload_as_current_source(h: Harness) -> None:
+    await h.put(None)
+    data = b"%PDF-1.7 body"
+
+    result = await h.attach(data)
+
+    (current,) = h.current_files()
+    assert result.outcome is DocumentOutcome.CONTENT_CHANGED
+    assert result.should_index is True
+    assert result.content_hash == hash_bytes(data)
+    assert h.only_doc().content_hash == hash_bytes(data)
+    assert (current.origin, current.mime_type, current.size_bytes, current.status) == (
+        DocumentFileOrigin.UPLOAD.value,
+        "application/pdf",
+        len(data),
+        DocumentFileStatus.STORED.value,
+    )
+    assert h.store.objects == {current.storage_key: data}
+
+
+async def test_attach_file_supersedes_inline_source_and_keeps_it(h: Harness) -> None:
+    await h.put("hello")
+    inline = h.current_files()[0]
+
+    await h.attach(b"uploaded text", "text/plain")
+
+    (current,) = h.current_files()
+    assert current.origin == DocumentFileOrigin.UPLOAD.value
+    assert inline.superseded_at is not None
+    assert h.store.objects[inline.storage_key] == b"hello"
+    assert h.only_doc().status == DocumentStatus.PENDING.value
+
+
+async def test_inline_put_supersedes_uploaded_file_and_keeps_it(h: Harness) -> None:
+    await h.put(None)
+    await h.attach(b"uploaded text", "text/plain")
+    uploaded = h.current_files()[0]
+
+    await h.put("inline now")
+
+    (current,) = h.current_files()
+    assert current.origin == DocumentFileOrigin.INLINE.value
+    assert uploaded.superseded_at is not None
+    assert h.store.objects[uploaded.storage_key] == b"uploaded text"
+
+
+async def test_replacing_file_keeps_previous_original(h: Harness) -> None:
+    await h.put(None)
+    await h.attach(b"first", "text/plain")
+    first = h.current_files()[0]
+
+    await h.attach(b"second", "text/plain")
+
+    (current,) = h.current_files()
+    assert current.id != first.id
+    assert first.superseded_at is not None
+    assert h.store.objects[first.storage_key] == b"first"
+    assert h.store.objects[current.storage_key] == b"second"
+    assert len(h.files.rows) == 2
+
+
+async def test_upload_with_same_hash_as_current_writes_nothing(h: Harness) -> None:
+    await h.put(None)
+    await h.attach(b"same bytes", "text/plain")
+    mark_indexed(h)
+    h.events.clear()
+
+    result = await h.attach(b"same bytes", "text/plain")
+
+    assert result.outcome is DocumentOutcome.UNCHANGED
+    assert result.should_index is False
+    assert "put" not in h.events
+    assert len(h.store.objects) == 1
+    assert len(h.files.rows) == 1
+
+
+async def test_upload_with_same_hash_on_failed_document_returns_reindex_queued(
+    h: Harness,
+) -> None:
+    await h.put(None)
+    await h.attach(b"same bytes", "text/plain")
+    h.only_doc().status = DocumentStatus.FAILED.value
+
+    result = await h.attach(b"same bytes", "text/plain")
+
+    assert result.outcome is DocumentOutcome.REINDEX_QUEUED
+    assert result.should_index is True
+    assert len(h.store.objects) == 1
+    assert h.only_doc().status == DocumentStatus.PENDING.value
+
+
+async def test_upload_with_same_hash_as_inline_content_is_unchanged(h: Harness) -> None:
+    await h.put("hello")
+    mark_indexed(h)
+
+    result = await h.attach(b"hello", "text/plain")
+
+    assert result.outcome is DocumentOutcome.UNCHANGED
+    assert len(h.store.objects) == 1
+
+
+async def test_upload_over_file_limit_is_rejected_and_writes_nothing(h: Harness) -> None:
+    await h.put(None)
+
+    with pytest.raises(FileTooLarge) as caught:
+        await h.attach(b"x" * (MAX_FILE_BYTES + 1), "text/plain")
+
+    assert isinstance(caught.value, PayloadTooLargeError)
+    assert h.store.objects == {}
+    assert h.files.rows == []
+
+
+async def test_upload_at_exactly_the_file_limit_is_accepted(h: Harness) -> None:
+    await h.put(None)
+
+    result = await h.attach(b"x" * MAX_FILE_BYTES, "text/plain")
+
+    assert result.outcome is DocumentOutcome.CONTENT_CHANGED
+
+
+async def test_empty_upload_is_rejected(h: Harness) -> None:
+    await h.put(None)
+
+    with pytest.raises(EmptyFile):
+        await h.attach(b"", "text/plain")
+
+    assert h.store.objects == {}
+
+
+async def test_upload_to_missing_document_is_not_found(h: Harness) -> None:
+    await h.service.upsert_collection(SESSION, NS, "c", CollectionUpsert())
+
+    with pytest.raises(DocumentNotFound):
+        await h.attach(key="missing")
+
+    assert h.store.objects == {}
+
+
+async def test_upload_to_missing_collection_is_not_found(h: Harness) -> None:
+    with pytest.raises(CollectionNotFound):
+        await h.attach()
+
+
+async def test_upload_in_other_namespace_is_not_found(h: Harness) -> None:
+    await h.put(None)
+
+    with pytest.raises(CollectionNotFound):
+        await h.service.attach_file(
+            SESSION, APP, uuid.uuid4(), "c", "d", data=b"x", mime_type="text/plain"
+        )
+
+
+async def test_upload_takes_write_fence_before_writing_object(h: Harness) -> None:
+    await h.put(None)
+    h.events.clear()
+
+    await h.attach()
+
+    assert h.events.index("fence") < h.events.index("put")
+
+
+async def test_failed_upload_object_write_leaves_rows_untouched(h: Harness) -> None:
+    await h.put("hello")
+    before = h.only_doc().content_hash
+    h.store.fail_on_put = True
+
+    with pytest.raises(OSError, match="disk full"):
+        await h.attach(b"new", "text/plain")
+
+    assert h.only_doc().content_hash == before
+    assert len(h.files.rows) == 1
+    assert h.current_files()[0].superseded_at is None
+
+
+async def test_upload_supersedes_between_object_write_and_new_row(h: Harness) -> None:
+    await h.put(None)
+    await h.attach(b"first", "text/plain")
+    h.events.clear()
+
+    await h.attach(b"second", "text/plain")
+
+    assert h.events.index("put") < h.events.index("supersede") < h.events.index("insert_file")

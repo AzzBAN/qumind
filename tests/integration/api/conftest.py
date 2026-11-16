@@ -46,6 +46,7 @@ def seed_app(migrated_db: DbUrls) -> SeedApp:
 
 
 MAX_DOCUMENT_BYTES = 200
+MAX_FILE_BYTES = 300
 
 
 @pytest.fixture
@@ -58,36 +59,43 @@ def file_store() -> FakeFileStore:
     return FakeFileStore()
 
 
-def _build_app(app_db: Database, queue: InMemoryTaskQueue, store: FakeFileStore) -> FastAPI:
+@pytest.fixture
+def commands(
+    app_db: Database, queue: InMemoryTaskQueue, file_store: FakeFileStore
+) -> DocumentCommands:
+    return DocumentCommands(
+        app_db,
+        DocumentService(
+            max_document_bytes=MAX_DOCUMENT_BYTES,
+            max_file_bytes=MAX_FILE_BYTES,
+            file_store=file_store,
+        ),
+        queue,
+    )
+
+
+def _build_app(app_db: Database, commands: DocumentCommands) -> FastAPI:
     return create_app(
         make_settings(),
         auth=AuthService(app_db.control_plane_session, PEPPER),
         readiness=[],
         namespaces=NamespaceCommands(app_db),
-        documents=DocumentCommands(
-            app_db,
-            DocumentService(max_document_bytes=MAX_DOCUMENT_BYTES, file_store=store),
-            queue,
-        ),
+        documents=commands,
     )
 
 
 @pytest.fixture
-async def api(
-    app_db: Database, queue: InMemoryTaskQueue, file_store: FakeFileStore
-) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=_build_app(app_db, queue, file_store))
+async def api(app_db: Database, commands: DocumentCommands) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=_build_app(app_db, commands))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 
 
 @pytest.fixture
 async def api_no_raise(
-    app_db: Database, queue: InMemoryTaskQueue, file_store: FakeFileStore
+    app_db: Database, commands: DocumentCommands
 ) -> AsyncIterator[httpx.AsyncClient]:
     """Like ``api`` but unhandled server errors come back as 500 responses."""
-    transport = httpx.ASGITransport(
-        app=_build_app(app_db, queue, file_store), raise_app_exceptions=False
-    )
+    transport = httpx.ASGITransport(app=_build_app(app_db, commands), raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client

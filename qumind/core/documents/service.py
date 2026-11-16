@@ -14,13 +14,20 @@ after commit (``should_index``, the returned ``StorageDeletionRead``); nothing h
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from qumind.core.documents.errors import CollectionNotFound, DocumentNotFound, DocumentTooLarge
-from qumind.core.documents.hashing import hash_text
+from qumind.core.documents.errors import (
+    CollectionNotFound,
+    DocumentNotFound,
+    DocumentTooLarge,
+    EmptyFile,
+    FileTooLarge,
+)
+from qumind.core.documents.hashing import hash_bytes, hash_text
 from qumind.core.documents.models import (
     Collection,
     Document,
@@ -47,9 +54,16 @@ from qumind.core.documents.schemas import (
     StorageDeletionRead,
 )
 from qumind.core.documents.storage import FileStore, storage_key, storage_prefix
+from qumind.core.errors import QumindError
+from qumind.core.observability import get_logger
 from qumind.core.tenancy.service import acquire_write_fence
 
 INSERT_ATTEMPTS = 2
+CLEANUP_RETRY_BASE_S = 30
+CLEANUP_RETRY_MAX_S = 3600
+_MAX_BACKOFF_DOUBLINGS = 16  # keeps the shift small; the cap applies long before this
+
+log = get_logger("qumind.documents")
 
 type WriteFence = Callable[[AsyncSession, uuid.UUID], Awaitable[None]]
 
@@ -143,6 +157,36 @@ class StorageDeletionStore(Protocol):
         self, session: AsyncSession, namespace_id: uuid.UUID, storage_prefix: str
     ) -> StorageDeletion: ...
 
+    async def get(
+        self, session: AsyncSession, namespace_id: uuid.UUID, deletion_id: uuid.UUID
+    ) -> StorageDeletion | None: ...
+
+    async def record_failure(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        deletion_id: uuid.UUID,
+        *,
+        error: str,
+        next_attempt_at: datetime,
+    ) -> StorageDeletion | None: ...
+
+    async def delete(
+        self, session: AsyncSession, namespace_id: uuid.UUID, deletion_id: uuid.UUID
+    ) -> bool: ...
+
+
+class CleanupOutcome(StrEnum):
+    DELETED = "deleted"  # files removed, outbox row removed
+    ALREADY_DONE = "already_done"  # the row is gone (another run finished it)
+    RETRY_LATER = "retry_later"  # the delete failed; the row stays, due again later
+
+
+def cleanup_backoff(attempts: int) -> timedelta:
+    """Delay before the next cleanup attempt, after ``attempts`` failures (1 = first failure)."""
+    doublings = min(max(attempts - 1, 0), _MAX_BACKOFF_DOUBLINGS)
+    return timedelta(seconds=min(CLEANUP_RETRY_BASE_S * 2**doublings, CLEANUP_RETRY_MAX_S))
+
 
 @dataclass(frozen=True, slots=True)
 class UpsertPlan:
@@ -216,14 +260,18 @@ class DocumentService:
         self,
         *,
         max_document_bytes: int,
+        max_file_bytes: int,
         collections: CollectionStore | None = None,
         documents: DocumentStore | None = None,
         files: DocumentFileStore | None = None,
         file_store: FileStore,
         deletions: StorageDeletionStore | None = None,
         fence: WriteFence = acquire_write_fence,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._max_document_bytes = max_document_bytes
+        self._max_file_bytes = max_file_bytes
+        self._clock = clock
         self._collections: CollectionStore = collections or CollectionRepo()
         self._documents: DocumentStore = documents or DocumentRepo()
         self._files: DocumentFileStore = files or DocumentFileRepo()
@@ -298,6 +346,99 @@ class DocumentService:
         msg = "document upsert lost the insert race twice"
         raise RuntimeError(msg)
 
+    async def attach_file(
+        self,
+        session: AsyncSession,
+        client_app_id: uuid.UUID,
+        namespace_id: uuid.UUID,
+        collection_key: str,
+        document_key: str,
+        *,
+        data: bytes,
+        mime_type: str,
+    ) -> DocumentUpsertResult:
+        """Make an uploaded file the document's current content source (spec §6.4 rule 5).
+
+        The caller has already checked ``mime_type`` against the parser allow-list. Same write
+        order as inline content: fence, collection, document row lock, plan, object write,
+        supersede, insert. A hash equal to the current source's writes nothing (``unchanged``, or
+        ``reindex_queued`` when the document still needs indexing, D16). Replaced files are kept
+        (D21). The document must already exist (``PUT`` it without content first).
+        """
+        if not data:
+            raise EmptyFile
+        if len(data) > self._max_file_bytes:
+            raise FileTooLarge
+        new_hash = hash_bytes(data)
+        await self._fence(session, namespace_id)
+        collection = await self._require_collection(session, namespace_id, collection_key)
+        existing = await self._documents.get_by_key(
+            session, namespace_id, collection.id, document_key, for_update=True
+        )
+        if existing is None:
+            raise DocumentNotFound
+        plan = plan_upsert(existing, DocumentUpsert(), new_hash)
+        if plan.outcome is DocumentOutcome.CONTENT_CHANGED:
+            await self._replace_source(
+                session,
+                client_app_id,
+                namespace_id,
+                existing,
+                data=data,
+                content_hash=new_hash,
+                mime_type=mime_type,
+                origin=DocumentFileOrigin.UPLOAD,
+            )
+        updated = existing
+        if not plan.changes.is_empty:
+            applied = await self._documents.apply_changes(
+                session, namespace_id, existing.id, plan.changes
+            )
+            if applied is None:
+                raise DocumentNotFound
+            updated = applied
+        should_index = plan.outcome in (
+            DocumentOutcome.CONTENT_CHANGED,
+            DocumentOutcome.REINDEX_QUEUED,
+        )
+        return self._result(updated, plan.outcome, should_index=should_index)
+
+    async def delete_stored_files(
+        self, session: AsyncSession, namespace_id: uuid.UUID, deletion_id: uuid.UUID
+    ) -> CleanupOutcome:
+        """D18 cleanup step: delete every file under the outbox row's prefix, then the row.
+
+        Idempotent: a missing row is done, and deleting an absent prefix is a no-op. A failed
+        delete is not raised: it bumps ``attempts``, records a client-safe error type, and
+        pushes ``next_attempt_at`` out, so the caller commits and a sweeper retries later.
+        """
+        # No write fence on purpose: this only deletes files under a unique, immutable UUID
+        # prefix and its own outbox row, and never inserts. A purge that wins the race leaves
+        # the row missing, which is ALREADY_DONE.
+        row = await self._deletions.get(session, namespace_id, deletion_id)
+        if row is None:
+            return CleanupOutcome.ALREADY_DONE
+        try:
+            await self._file_store.delete_prefix(row.storage_prefix)
+        except (OSError, QumindError) as e:
+            retry_at = self._clock() + cleanup_backoff(row.attempts + 1)
+            await self._deletions.record_failure(
+                session,
+                namespace_id,
+                deletion_id,
+                error=type(e).__name__,
+                next_attempt_at=retry_at,
+            )
+            log.warning(
+                "stored_file_cleanup_failed",
+                namespace_id=str(namespace_id),
+                deletion_id=str(deletion_id),
+                error_type=type(e).__name__,
+            )
+            return CleanupOutcome.RETRY_LATER
+        await self._deletions.delete(session, namespace_id, deletion_id)
+        return CleanupOutcome.DELETED
+
     async def delete_document(
         self,
         session: AsyncSession,
@@ -361,7 +502,7 @@ class DocumentService:
     ) -> DocumentFile:
         """Write a new immutable object, supersede the current source, insert the new one (D25).
 
-        Shared by inline ``PUT`` and (P1-29) uploads. The object is written before the rows; if
+        Shared by inline ``PUT`` and uploads. The object is written before the rows; if
         the commit later fails the object is unreferenced and goes with its prefix.
         """
         file_id = uuid.uuid4()

@@ -219,7 +219,9 @@ async def rig(app_db: Database, world: World, migrated_db: DbUrls) -> AsyncItera
             store=store,
             server=server,
             embedder=embedder,
-            documents=DocumentService(max_document_bytes=100_000, file_store=store),
+            documents=DocumentService(
+                max_document_bytes=100_000, max_file_bytes=100_000, file_store=store
+            ),
             service=make_service(app_db, store, embedder, chunker),
             superuser_url=migrated_db.superuser,
         )

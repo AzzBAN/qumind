@@ -68,6 +68,18 @@ class _Unused:
     ) -> DocumentUpsertResult:
         raise NotImplementedError
 
+    async def attach_file(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        *,
+        data: bytes,
+        content_type: str,
+    ) -> DocumentUpsertResult:
+        raise NotImplementedError
+
     async def delete_document(
         self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str, document_key: str
     ) -> None:

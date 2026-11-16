@@ -87,6 +87,7 @@ class FakeDocuments:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[object, ...]]] = []
+        self.attach_error: Exception | None = None
 
     async def put_collection(
         self,
@@ -126,6 +127,31 @@ class FakeDocuments:
             document_key=document_key,
             status=DocumentStatus.PENDING,
             outcome=DocumentOutcome.CREATED,
+            should_index=True,
+            content_hash="h",
+        )
+
+    async def attach_file(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        *,
+        data: bytes,
+        content_type: str,
+    ) -> DocumentUpsertResult:
+        self.calls.append(
+            ("attach_file", (namespace_key, collection_key, document_key, data, content_type))
+        )
+        if self.attach_error is not None:
+            raise self.attach_error
+        return DocumentUpsertResult(
+            document_id=uuid.uuid4(),
+            collection_id=uuid.uuid4(),
+            document_key=document_key,
+            status=DocumentStatus.PENDING,
+            outcome=DocumentOutcome.CONTENT_CHANGED,
             should_index=True,
             content_hash="h",
         )

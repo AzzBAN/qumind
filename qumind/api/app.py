@@ -14,6 +14,7 @@ from qumind.api.errors import register_exception_handlers
 from qumind.api.middleware import BodySizeLimitMiddleware, RequestIdMiddleware
 from qumind.api.v1 import collections as collection_routes
 from qumind.api.v1 import documents as document_routes
+from qumind.api.v1 import files as file_routes
 from qumind.api.v1 import namespaces as namespace_routes
 from qumind.core.auth.service import AuthService
 from qumind.core.config import Settings
@@ -50,6 +51,7 @@ def create_app(
     app.include_router(namespace_routes.router, prefix="/v1")
     app.include_router(collection_routes.router, prefix="/v1")
     app.include_router(document_routes.router, prefix="/v1")
+    app.include_router(file_routes.router, prefix="/v1")
     # Added last = outermost: the request id exists before the size limit can reject.
     app.add_middleware(BodySizeLimitMiddleware, settings=settings)
     app.add_middleware(RequestIdMiddleware)
@@ -81,6 +83,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
             database,
             DocumentService(
                 max_document_bytes=resolved.max_document_bytes,
+                max_file_bytes=resolved.max_file_bytes,
                 file_store=LocalDiskFileStore(resolved.file_storage_root),
             ),
             # Placeholder until the Redis-backed queue lands (P1-41): tasks are NOT delivered.

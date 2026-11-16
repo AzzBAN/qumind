@@ -24,7 +24,13 @@ from qumind.core.ingestion.tasks import INDEX_DOCUMENT_TASK, index_job_id
 from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.tenancy.commands import NamespaceCommands
 from tests.fakes.file_store import FakeFileStore
-from tests.integration.api.conftest import MAX_DOCUMENT_BYTES, PEPPER, SeedApp, SeededApp
+from tests.integration.api.conftest import (
+    MAX_DOCUMENT_BYTES,
+    MAX_FILE_BYTES,
+    PEPPER,
+    SeedApp,
+    SeededApp,
+)
 from tests.unit.api.conftest import make_settings
 
 pytestmark = pytest.mark.integration
@@ -70,13 +76,17 @@ class CommitProbingQueue(InMemoryTaskQueue):
         self, name: str, args: Mapping[str, str], *, job_id: str | None = None
     ) -> bool:
         ns = uuid.UUID(args["namespace_id"])
-        sql, key = (
-            ("SELECT 1 FROM storage_deletion WHERE id = :k", args.get("storage_deletion_id"))
-            if name == DELETE_STORED_FILES_TASK
-            else ("SELECT 1 FROM document WHERE id = :k", args.get("document_id"))
-        )
+        params: dict[str, object]
+        if name == DELETE_STORED_FILES_TASK:
+            sql = "SELECT 1 FROM storage_deletion WHERE id = :k"
+            params = {"k": uuid.UUID(args["storage_deletion_id"])}
+        else:
+            # The document row may already be committed by an earlier request, so also require
+            # the exact version being indexed to be visible from this separate connection.
+            sql = "SELECT 1 FROM document WHERE id = :k AND content_hash = :h"
+            params = {"k": uuid.UUID(args["document_id"]), "h": args["expected_hash"]}
         async with self._db.unit_of_work(RlsContext(namespace_id=ns)) as s:
-            found = (await s.execute(text(sql), {"k": uuid.UUID(str(key))})).first()
+            found = (await s.execute(text(sql), params)).first()
         self.committed_at_enqueue.append(found is not None)
         return await super().enqueue(name, args, job_id=job_id)
 
@@ -435,7 +445,11 @@ async def test_enqueue_failure_after_commit_keeps_data_and_logs_without_content(
     app = await seed_app("a")
     commands = DocumentCommands(
         app_db,
-        DocumentService(max_document_bytes=MAX_DOCUMENT_BYTES, file_store=file_store),
+        DocumentService(
+            max_document_bytes=MAX_DOCUMENT_BYTES,
+            max_file_bytes=MAX_FILE_BYTES,
+            file_store=file_store,
+        ),
         failing_queue,
     )
     transport = httpx.ASGITransport(app=_app_with(app_db, commands))
