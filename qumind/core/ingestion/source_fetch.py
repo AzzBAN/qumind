@@ -258,10 +258,15 @@ class SourceFetchService:
             locked = await self._lock(session, namespace_id, claim, file_id)
             if isinstance(locked, FetchResult):
                 return locked  # a newer source owns the document now: record nothing
-            await self._sources.fail_fetch(session, namespace_id, file_id)
-            await self._documents.mark_fetch_failed(
+            if not await self._sources.fail_fetch(session, namespace_id, file_id):
+                msg = "fail_fetch matched no row inside the locked fetch swap"
+                raise RuntimeError(msg)
+            marked = await self._documents.mark_fetch_failed(
                 session, namespace_id, claim.document_id, index_error=index_error_payload(error)
             )
+            if not marked:
+                msg = "mark_fetch_failed matched no document inside the locked fetch swap"
+                raise RuntimeError(msg)
         _log.warning(
             "fetch_failed", namespace_id=str(namespace_id), file_id=str(file_id), code=error.code
         )
