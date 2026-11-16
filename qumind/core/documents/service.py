@@ -12,14 +12,18 @@ after commit (``should_index``, the returned ``StorageDeletionRead``); nothing h
 """
 
 import uuid
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from enum import StrEnum
-from typing import Any, Protocol
+from collections.abc import Callable
+from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from qumind.core.documents.cleanup import (
+    CLEANUP_RETRY_BASE_S,
+    CLEANUP_RETRY_MAX_S,
+    CleanupOutcome,
+    StoredFileCleanup,
+    cleanup_backoff,
+)
 from qumind.core.documents.errors import (
     CollectionNotFound,
     DocumentNotFound,
@@ -33,9 +37,15 @@ from qumind.core.documents.models import (
     Document,
     DocumentFile,
     DocumentFileOrigin,
-    DocumentFileStatus,
     DocumentStatus,
-    StorageDeletion,
+)
+from qumind.core.documents.planning import plan_upsert
+from qumind.core.documents.protocols import (
+    CollectionStore,
+    DocumentFileStore,
+    DocumentStore,
+    StorageDeletionStore,
+    WriteFence,
 )
 from qumind.core.documents.repo import (
     CollectionRepo,
@@ -46,7 +56,6 @@ from qumind.core.documents.repo import (
 from qumind.core.documents.schemas import (
     CollectionRead,
     CollectionUpsert,
-    DocumentChanges,
     DocumentOutcome,
     DocumentRead,
     DocumentUpsert,
@@ -54,205 +63,17 @@ from qumind.core.documents.schemas import (
     StorageDeletionRead,
 )
 from qumind.core.documents.storage import FileStore, storage_key, storage_prefix
-from qumind.core.errors import QumindError
-from qumind.core.observability import get_logger
 from qumind.core.tenancy.service import acquire_write_fence
 
+__all__ = [
+    "CLEANUP_RETRY_BASE_S",
+    "CLEANUP_RETRY_MAX_S",
+    "CleanupOutcome",
+    "DocumentService",
+    "cleanup_backoff",
+]
+
 INSERT_ATTEMPTS = 2
-CLEANUP_RETRY_BASE_S = 30
-CLEANUP_RETRY_MAX_S = 3600
-_MAX_BACKOFF_DOUBLINGS = 16  # keeps the shift small; the cap applies long before this
-
-log = get_logger("qumind.documents")
-
-type WriteFence = Callable[[AsyncSession, uuid.UUID], Awaitable[None]]
-
-
-class CollectionStore(Protocol):
-    async def upsert(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        external_key: str,
-        *,
-        title: str | None,
-        clear_title: bool = False,
-        metadata: dict[str, Any] | None,
-    ) -> Collection: ...
-
-    async def get_by_key(
-        self, session: AsyncSession, namespace_id: uuid.UUID, external_key: str
-    ) -> Collection | None: ...
-
-    async def delete(
-        self, session: AsyncSession, namespace_id: uuid.UUID, collection_id: uuid.UUID
-    ) -> bool: ...
-
-
-class DocumentStore(Protocol):
-    async def get_by_key(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        collection_id: uuid.UUID,
-        external_key: str,
-        *,
-        for_update: bool = False,
-    ) -> Document | None: ...
-
-    async def insert_if_absent(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        collection_id: uuid.UUID,
-        external_key: str,
-        *,
-        path: list[dict[str, Any]],
-        title: str | None,
-        metadata: dict[str, Any],
-        content_hash: str | None,
-        source_updated_at: datetime | None,
-    ) -> Document | None: ...
-
-    async def apply_changes(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        document_id: uuid.UUID,
-        changes: DocumentChanges,
-    ) -> Document | None: ...
-
-    async def delete(
-        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
-    ) -> bool: ...
-
-
-class DocumentFileStore(Protocol):
-    async def get_current(
-        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
-    ) -> DocumentFile | None: ...
-
-    async def supersede_current(
-        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
-    ) -> bool: ...
-
-    async def insert(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        document_id: uuid.UUID,
-        *,
-        file_id: uuid.UUID,
-        origin: DocumentFileOrigin,
-        storage_key: str,
-        mime_type: str,
-        size_bytes: int,
-        content_hash: str,
-        status: DocumentFileStatus = DocumentFileStatus.STORED,
-    ) -> DocumentFile: ...
-
-
-class StorageDeletionStore(Protocol):
-    async def insert(
-        self, session: AsyncSession, namespace_id: uuid.UUID, storage_prefix: str
-    ) -> StorageDeletion: ...
-
-    async def get(
-        self, session: AsyncSession, namespace_id: uuid.UUID, deletion_id: uuid.UUID
-    ) -> StorageDeletion | None: ...
-
-    async def record_failure(
-        self,
-        session: AsyncSession,
-        namespace_id: uuid.UUID,
-        deletion_id: uuid.UUID,
-        *,
-        error: str,
-        next_attempt_at: datetime,
-    ) -> StorageDeletion | None: ...
-
-    async def delete(
-        self, session: AsyncSession, namespace_id: uuid.UUID, deletion_id: uuid.UUID
-    ) -> bool: ...
-
-
-class CleanupOutcome(StrEnum):
-    DELETED = "deleted"  # files removed, outbox row removed
-    ALREADY_DONE = "already_done"  # the row is gone (another run finished it)
-    RETRY_LATER = "retry_later"  # the delete failed; the row stays, due again later
-
-
-def cleanup_backoff(attempts: int) -> timedelta:
-    """Delay before the next cleanup attempt, after ``attempts`` failures (1 = first failure)."""
-    doublings = min(max(attempts - 1, 0), _MAX_BACKOFF_DOUBLINGS)
-    return timedelta(seconds=min(CLEANUP_RETRY_BASE_S * 2**doublings, CLEANUP_RETRY_MAX_S))
-
-
-@dataclass(frozen=True, slots=True)
-class UpsertPlan:
-    outcome: DocumentOutcome
-    changes: DocumentChanges
-
-
-def is_stale(stored: datetime | None, incoming: datetime | None) -> bool:
-    """Spec §6.4 rule 3: only a strictly older ``source_updated_at`` loses."""
-    return stored is not None and incoming is not None and incoming < stored
-
-
-def plan_upsert(existing: Document, data: DocumentUpsert, new_hash: str | None) -> UpsertPlan:
-    """Outcome and column changes for a ``PUT`` on an existing document.
-
-    Precedence (spec §6.4 rule 6): stale_ignored, content_changed, reindex_queued,
-    metadata_changed, unchanged (``created`` is decided by the caller: no existing row).
-    A path/title/metadata/source_updated_at change is applied whatever the outcome, except
-    ``stale_ignored``.
-    """
-    if is_stale(existing.source_updated_at, data.source_updated_at):
-        return UpsertPlan(DocumentOutcome.STALE_IGNORED, DocumentChanges())
-
-    path = [s.model_dump() for s in data.path] if data.path is not None else None
-    changed_path = path if path is not None and path != existing.path else None
-    changed_title = data.title if data.title is not None and data.title != existing.title else None
-    clear_title = data.clears_title and existing.title is not None
-    changed_meta = (
-        data.metadata if data.metadata is not None and data.metadata != existing.metadata_ else None
-    )
-    new_source = (
-        data.source_updated_at if data.source_updated_at != existing.source_updated_at else None
-    )
-
-    is_content_changed = new_hash is not None and new_hash != existing.content_hash
-    needs_indexing = existing.content_hash is not None and (
-        existing.status == DocumentStatus.FAILED
-        or existing.content_hash != existing.indexed_content_hash
-    )
-    has_metadata_change = (
-        changed_path is not None
-        or changed_title is not None
-        or clear_title
-        or changed_meta is not None
-    )
-
-    if is_content_changed:
-        outcome = DocumentOutcome.CONTENT_CHANGED
-    elif needs_indexing:
-        outcome = DocumentOutcome.REINDEX_QUEUED
-    elif has_metadata_change:
-        outcome = DocumentOutcome.METADATA_CHANGED
-    else:
-        outcome = DocumentOutcome.UNCHANGED
-
-    requeue = outcome in (DocumentOutcome.CONTENT_CHANGED, DocumentOutcome.REINDEX_QUEUED)
-    changes = DocumentChanges(
-        path=changed_path,
-        title=changed_title,
-        clear_title=clear_title,
-        metadata=changed_meta,
-        source_updated_at=new_source,
-        content_hash=new_hash if is_content_changed else None,
-        reset_for_indexing=requeue,
-    )
-    return UpsertPlan(outcome, changes)
 
 
 class DocumentService:
@@ -271,13 +92,15 @@ class DocumentService:
     ) -> None:
         self._max_document_bytes = max_document_bytes
         self._max_file_bytes = max_file_bytes
-        self._clock = clock
         self._collections: CollectionStore = collections or CollectionRepo()
         self._documents: DocumentStore = documents or DocumentRepo()
         self._files: DocumentFileStore = files or DocumentFileRepo()
         self._file_store = file_store
         self._deletions: StorageDeletionStore = deletions or StorageDeletionRepo()
         self._fence = fence
+        self._cleanup = StoredFileCleanup(
+            file_store=file_store, deletions=self._deletions, clock=clock
+        )
 
     async def upsert_collection(
         self,
@@ -406,38 +229,8 @@ class DocumentService:
     async def delete_stored_files(
         self, session: AsyncSession, namespace_id: uuid.UUID, deletion_id: uuid.UUID
     ) -> CleanupOutcome:
-        """D18 cleanup step: delete every file under the outbox row's prefix, then the row.
-
-        Idempotent: a missing row is done, and deleting an absent prefix is a no-op. A failed
-        delete is not raised: it bumps ``attempts``, records a client-safe error type, and
-        pushes ``next_attempt_at`` out, so the caller commits and a sweeper retries later.
-        """
-        # No write fence on purpose: this only deletes files under a unique, immutable UUID
-        # prefix and its own outbox row, and never inserts. A purge that wins the race leaves
-        # the row missing, which is ALREADY_DONE.
-        row = await self._deletions.get(session, namespace_id, deletion_id)
-        if row is None:
-            return CleanupOutcome.ALREADY_DONE
-        try:
-            await self._file_store.delete_prefix(row.storage_prefix)
-        except (OSError, QumindError) as e:
-            retry_at = self._clock() + cleanup_backoff(row.attempts + 1)
-            await self._deletions.record_failure(
-                session,
-                namespace_id,
-                deletion_id,
-                error=type(e).__name__,
-                next_attempt_at=retry_at,
-            )
-            log.warning(
-                "stored_file_cleanup_failed",
-                namespace_id=str(namespace_id),
-                deletion_id=str(deletion_id),
-                error_type=type(e).__name__,
-            )
-            return CleanupOutcome.RETRY_LATER
-        await self._deletions.delete(session, namespace_id, deletion_id)
-        return CleanupOutcome.DELETED
+        """D18 cleanup step; see ``StoredFileCleanup.delete_stored_files``."""
+        return await self._cleanup.delete_stored_files(session, namespace_id, deletion_id)
 
     async def delete_document(
         self,
