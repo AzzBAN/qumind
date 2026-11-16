@@ -65,6 +65,7 @@ from qumind.core.ingestion.errors import (
     SourceUnavailable,
     TooManyChunks,
     UnsupportedMediaType,
+    index_error_payload,
 )
 from qumind.core.ingestion.parsers import ParsedDocument, parse_document
 from qumind.core.llm.errors import ModelRequestRejected, ModelResponseInvalid, ModelUnavailable
@@ -428,7 +429,7 @@ class IndexingService:
                 namespace_id,
                 document_id,
                 content_hash=expected_hash,
-                index_error=_index_error(error),
+                index_error=index_error_payload(error),
             )
         _log.warning(
             "document_indexing_failed",
@@ -445,11 +446,3 @@ def _skip(document: Document, expected_hash: str) -> IndexResult | None:
     if document.indexed_content_hash == expected_hash:
         return IndexResult(IndexOutcome.ALREADY_INDEXED)
     return None
-
-
-def _index_error(error: QumindError) -> dict[str, Any]:
-    """Client-safe: stable code, generic message, and the error's own safe ``data``."""
-    value: dict[str, Any] = {"code": error.code, "message": error.message}
-    if error.data:
-        value["data"] = dict(error.data)
-    return value

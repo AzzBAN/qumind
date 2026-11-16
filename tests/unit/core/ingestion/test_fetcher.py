@@ -571,3 +571,21 @@ async def test_aclose_closes_the_transport() -> None:
     await _fetcher(transport).aclose()
 
     assert transport.closed
+
+
+async def test_from_settings_applies_the_same_settings_to_url_checks() -> None:
+    settings = FetchSettings(allowed_hosts=(HOST,))
+    fetcher = UrlFetcher.from_settings(settings, max_file_bytes=MAX_BYTES)
+
+    try:
+        with pytest.raises(FetchBlocked):  # host not allowed: refused before any socket opens
+            await fetcher.fetch(OTHER)
+    finally:
+        await fetcher.aclose()
+
+
+async def test_from_settings_fetcher_can_be_closed_twice() -> None:
+    fetcher = UrlFetcher.from_settings(FetchSettings(), max_file_bytes=MAX_BYTES)
+
+    await fetcher.aclose()
+    await fetcher.aclose()

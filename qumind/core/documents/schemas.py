@@ -32,6 +32,7 @@ class DocumentOutcome(StrEnum):
     METADATA_CHANGED = "metadata_changed"
     UNCHANGED = "unchanged"
     STALE_IGNORED = "stale_ignored"
+    FETCH_QUEUED = "fetch_queued"
 
 
 class PathSegment(BaseModel):
@@ -169,6 +170,20 @@ class DocumentRead(BaseModel):
         )
 
 
+@dataclass(frozen=True, slots=True)
+class IndexFollowUp:
+    """The caller enqueues the indexing task for this content version after commit."""
+
+    content_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class FetchFollowUp:
+    """The caller enqueues the fetch task for this ``document_file`` row after commit (D29)."""
+
+    file_id: uuid.UUID
+
+
 class DocumentUpsertResult(BaseModel):
     """What the route maps to ``{document_key, status, outcome}``; the rest is for the caller."""
 
@@ -179,8 +194,10 @@ class DocumentUpsertResult(BaseModel):
     document_key: str
     status: DocumentStatus
     outcome: DocumentOutcome
-    should_index: bool = Field(description="Caller enqueues an indexing task after commit")
-    content_hash: str | None = Field(description="Hash to index (the task's expected_hash)")
+    follow_up: IndexFollowUp | FetchFollowUp | None = Field(
+        default=None, description="Task the caller enqueues after commit, if any"
+    )
+    content_hash: str | None = Field(description="The document's current content hash")
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +210,7 @@ class DocumentChanges:
     metadata: dict[str, Any] | None = None
     source_updated_at: datetime | None = None
     content_hash: str | None = None
+    clear_content_hash: bool = False  # content_hash -> NULL (a fetch is pending, D29)
     reset_for_indexing: bool = False  # status -> pending, index_error -> NULL
 
     @property
@@ -204,6 +222,7 @@ class DocumentChanges:
             and self.metadata is None
             and self.source_updated_at is None
             and self.content_hash is None
+            and not self.clear_content_hash
             and not self.reset_for_indexing
         )
 

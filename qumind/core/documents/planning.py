@@ -4,10 +4,17 @@ No I/O: ``plan_upsert`` compares the stored row with the incoming request and re
 outcome plus the column changes to apply.
 """
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from qumind.core.documents.models import Document, DocumentStatus
+from qumind.core.documents.models import (
+    Document,
+    DocumentFile,
+    DocumentFileOrigin,
+    DocumentFileStatus,
+    DocumentStatus,
+)
 from qumind.core.documents.schemas import (
     DocumentChanges,
     DocumentOutcome,
@@ -19,6 +26,8 @@ from qumind.core.documents.schemas import (
 class UpsertPlan:
     outcome: DocumentOutcome
     changes: DocumentChanges
+    # The current source is a fetch that is pending or failed: re-queue it (D29, D16).
+    fetch_file_id: uuid.UUID | None = None
 
 
 def is_stale(stored: datetime | None, incoming: datetime | None) -> bool:
@@ -26,8 +35,27 @@ def is_stale(stored: datetime | None, incoming: datetime | None) -> bool:
     return stored is not None and incoming is not None and incoming < stored
 
 
-def plan_upsert(existing: Document, data: DocumentUpsert, new_hash: str | None) -> UpsertPlan:
+def _unfetched_source(source: DocumentFile | None) -> DocumentFile | None:
+    """``source`` when it is a fetch that has not stored its bytes (pending or failed)."""
+    if (
+        source is not None
+        and source.origin == DocumentFileOrigin.FETCH
+        and source.status in (DocumentFileStatus.PENDING, DocumentFileStatus.FAILED)
+    ):
+        return source
+    return None
+
+
+def plan_upsert(
+    existing: Document,
+    data: DocumentUpsert,
+    new_hash: str | None,
+    source: DocumentFile | None = None,
+) -> UpsertPlan:
     """Outcome and column changes for a ``PUT`` on an existing document.
+
+    ``source`` is the document's current content source; it only matters when it is a pending
+    or failed fetch, which a ``PUT`` that brings no new content re-queues (D29).
 
     Precedence (spec §6.4 rule 6): stale_ignored, content_changed, reindex_queued,
     metadata_changed, unchanged (``created`` is decided by the caller: no existing row).
@@ -60,9 +88,10 @@ def plan_upsert(existing: Document, data: DocumentUpsert, new_hash: str | None) 
         or changed_meta is not None
     )
 
+    unfetched = _unfetched_source(source)
     if is_content_changed:
         outcome = DocumentOutcome.CONTENT_CHANGED
-    elif needs_indexing:
+    elif needs_indexing or unfetched is not None:
         outcome = DocumentOutcome.REINDEX_QUEUED
     elif has_metadata_change:
         outcome = DocumentOutcome.METADATA_CHANGED
@@ -79,4 +108,5 @@ def plan_upsert(existing: Document, data: DocumentUpsert, new_hash: str | None) 
         content_hash=new_hash if is_content_changed else None,
         reset_for_indexing=requeue,
     )
-    return UpsertPlan(outcome, changes)
+    fetch_file_id = unfetched.id if unfetched is not None and not is_content_changed else None
+    return UpsertPlan(outcome, changes, fetch_file_id)

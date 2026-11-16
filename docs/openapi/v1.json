@@ -136,7 +136,8 @@
           "reindex_queued",
           "metadata_changed",
           "unchanged",
-          "stale_ignored"
+          "stale_ignored",
+          "fetch_queued"
         ],
         "title": "DocumentOutcome",
         "type": "string"
