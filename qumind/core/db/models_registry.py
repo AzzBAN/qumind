@@ -12,6 +12,7 @@ MODEL_MODULES: tuple[str, ...] = (
     "qumind.core.tenancy.models",
     "qumind.core.metering.models",
     "qumind.core.documents.models",
+    "qumind.core.topics.models",
 )
 
 
