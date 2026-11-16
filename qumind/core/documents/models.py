@@ -29,6 +29,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import UserDefinedType
 
 from qumind.core.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
@@ -179,3 +180,87 @@ class StorageDeletion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+EMBEDDING_DIMENSIONS = 1024  # B3 / O1: Qwen3-Embedding-0.6B; changing it needs a migration.
+
+
+class Vector(UserDefinedType[Any]):
+    """pgvector ``vector(N)`` column type (DDL only; bind/result handling is the repo's job)."""
+
+    cache_ok = True
+
+    def __init__(self, dimensions: int) -> None:
+        self.dimensions = dimensions
+
+    def get_col_spec(self, **kw: Any) -> str:  # noqa: ANN401  # signature fixed by SQLAlchemy
+        return f"vector({self.dimensions})"
+
+
+class Chunk(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """An embedded text piece of one document version (spec §6.3, migration 0005).
+
+    ``content_hash`` is the source version the chunk came from (B17): old and new sets for a
+    document coexist, and retrieval serves only chunks whose ``content_hash`` equals
+    ``document.indexed_content_hash``. ``collection_id`` is denormalized from the document so
+    vector search filters namespace and collection on this row.
+    """
+
+    __tablename__ = "chunk"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["namespace_id", "collection_id"],
+            ["collection.namespace_id", "collection.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["namespace_id", "document_id"],
+            ["document.namespace_id", "document.id"],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "namespace_id",
+            "document_id",
+            "content_hash",
+            "ordinal",
+            name="uq_chunk_namespace_id_document_id_content_hash_ordinal",
+        ),
+        UniqueConstraint("namespace_id", "id", name="uq_chunk_namespace_id_id"),
+        CheckConstraint("content_hash <> ''", name="content_hash_non_empty"),
+        CheckConstraint("embedding_model <> ''", name="embedding_model_non_empty"),
+        CheckConstraint("ordinal >= 0", name="ordinal_non_negative"),
+        CheckConstraint("token_count >= 0", name="token_count_non_negative"),
+        CheckConstraint("jsonb_typeof(heading_trail) = 'array'", name="heading_trail_is_array"),
+        CheckConstraint("jsonb_typeof(document_path) = 'array'", name="document_path_is_array"),
+        CheckConstraint(
+            "(page_start IS NULL) = (page_end IS NULL) "
+            "AND (page_start IS NULL OR (page_start >= 1 AND page_end >= page_start))",
+            name="page_range_valid",
+        ),
+        Index("ix_chunk_namespace_id_collection_id", "namespace_id", "collection_id"),
+        Index(
+            "ix_chunk_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+    namespace_id: Mapped[uuid.UUID] = _namespace_fk()
+    collection_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    token_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    heading_trail: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    document_path: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    page_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    page_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(Text, nullable=False)
+    # Declared last: the attribute name shadows sqlalchemy.text() inside this class body.
+    text: Mapped[str] = mapped_column(Text, nullable=False)
