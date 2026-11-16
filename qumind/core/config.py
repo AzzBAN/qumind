@@ -30,6 +30,9 @@ CHUNK_OVERLAP_MAX_SHARE_DIVISOR = 4
 DEFAULT_TOPIC_WINDOW_TOKENS = 6000
 DEFAULT_TOPIC_WINDOW_OVERLAP_CHUNKS = 1
 DEFAULT_TOPIC_MAX_OUTPUT_TOKENS = 1536
+# Conservative start (a wrong merge conflates concepts; a missed one only adds a duplicate).
+# Tuned with evals per embedding model (spec §9).
+DEFAULT_TOPIC_MERGE_SIMILARITY = 0.85
 DEFAULT_MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
 DEFAULT_FILE_STORAGE_ROOT = Path("./data/files")
 DEFAULT_API_HOST = "127.0.0.1"
@@ -148,12 +151,15 @@ class ChunkingSettings(BaseModel):
 
 
 class TopicSettings(BaseModel):
-    """Topic extraction sizing (spec §6.5 step 4, plan B20).
+    """Topic extraction sizing and collection merge (spec §6.5 steps 4-5, plan B20).
 
     A document whose chunks fit ``window_tokens`` is extracted in one model call. A longer one
     is cut into windows of whole chunks that fit ``window_tokens`` (a single oversized chunk
     gets a window of its own), each repeating the last ``window_overlap_chunks`` chunks of the
-    previous one. Tokens are counted with the gateway's conservative estimator. Environment:
+    previous one. Tokens are counted with the gateway's conservative estimator.
+
+    A new topic merges into an existing canonical topic of the same collection and embedding
+    model when their cosine similarity is at least ``merge_similarity_threshold``. Environment:
     ``QUMIND_TOPICS__<FIELD>``.
     """
 
@@ -173,6 +179,12 @@ class TopicSettings(BaseModel):
         default=DEFAULT_TOPIC_MAX_OUTPUT_TOKENS,
         ge=1,
         description="Completion token cap for one extraction call",
+    )
+    merge_similarity_threshold: float = Field(
+        default=DEFAULT_TOPIC_MERGE_SIMILARITY,
+        gt=0,
+        le=1,
+        description="Min cosine similarity for a new topic to merge into an existing one",
     )
 
 

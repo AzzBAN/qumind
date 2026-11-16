@@ -1,11 +1,15 @@
-"""Topic extraction values: the model's reply schemas and the extractor's output (spec §6.5).
+"""Topic values: the extractor's reply schemas and output, and the merge's inputs and results
+(spec §6.5 steps 4-5).
 
 The reply models are what the ``topic_extractor`` role is asked to produce (JSON-schema
 constrained decoding where the server supports it, always validated). Chunk ordinals in a
 reply are unverified: the extractor checks them against the chunks the model was shown.
 """
 
+import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, Final
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -74,3 +78,71 @@ class TopicExtraction:
     topics: tuple[ExtractedTopic, ...]
     prompt_ref: str
     window_count: int
+
+
+# --- collection merge (P1-33) ---------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class TopicCandidate:
+    """An extracted topic with its embedding, ready to merge into its collection."""
+
+    label: str
+    description: str
+    embedding: tuple[float, ...]
+    chunk_ordinals: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddedTopics:
+    """A document's candidates, all embedded by ``embedding_model`` (never mixed)."""
+
+    embedding_model: str
+    topics: tuple[TopicCandidate, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TopicMatch:
+    """An existing canonical topic within merge distance of a candidate."""
+
+    topic_id: uuid.UUID
+    distance: float
+    document_count: int
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedTopicRow:
+    """One requested ID found in the allowed collections, directly or through an alias."""
+
+    requested_id: uuid.UUID
+    canonical_id: uuid.UUID
+    document_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class TopicMergeResult:
+    """``topic_ids`` holds the canonical topic of each candidate, in candidate order.
+
+    ``created_count`` candidates made a new topic, ``linked_count`` joined an existing one,
+    and ``folded_count`` existing topics were merged away (each leaves an alias).
+    """
+
+    topic_ids: tuple[uuid.UUID, ...]
+    created_count: int
+    linked_count: int
+    folded_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class TopicResolution:
+    """Requested topic IDs mapped to canonical IDs within the allowed collections.
+
+    ``unknown_ids`` (in request order) were not found: never existed, another namespace, or
+    outside the allow-list, which callers cannot tell apart. ``orphaned_ids`` are canonical
+    IDs whose ``document_count`` is 0 (A12: callers drop and report them).
+    """
+
+    canonical_ids: Mapping[uuid.UUID, uuid.UUID]
+    unknown_ids: tuple[uuid.UUID, ...]
+    orphaned_ids: frozenset[uuid.UUID]

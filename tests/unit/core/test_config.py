@@ -348,3 +348,25 @@ def test_settings_load_topic_windowing_from_env(monkeypatch: pytest.MonkeyPatch)
     topics = _load().topics
 
     assert (topics.window_tokens, topics.window_overlap_chunks) == (2000, 0)
+
+
+def test_topic_merge_threshold_defaults_to_a_conservative_similarity() -> None:
+    threshold = _load().topics.merge_similarity_threshold
+
+    assert 0.5 < threshold < 1.0
+
+
+def test_settings_load_topic_merge_threshold_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_TOPICS__MERGE_SIMILARITY_THRESHOLD", "0.9")
+
+    assert _load().topics.merge_similarity_threshold == 0.9
+
+
+@pytest.mark.parametrize("value", ["0", "-0.1", "1.01"])
+def test_topic_merge_threshold_rejects_out_of_range(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("QUMIND_TOPICS__MERGE_SIMILARITY_THRESHOLD", value)
+
+    with pytest.raises(ValidationError):
+        _load()
