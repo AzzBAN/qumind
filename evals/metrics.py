@@ -1,0 +1,52 @@
+"""Generic, deterministic statistics shared by eval metrics (no I/O, no model calls)."""
+
+import math
+import re
+import unicodedata
+from collections.abc import Sequence
+
+_WORD = re.compile(r"\w+")
+METRIC_DECIMALS = 4
+
+
+def normalized_words(text: str) -> tuple[str, ...]:
+    """NFC, casefolded ``\\w+`` runs: punctuation, markdown syntax, and spacing are ignored."""
+    return tuple(word.casefold() for word in _WORD.findall(unicodedata.normalize("NFC", text)))
+
+
+def shingles(words: Sequence[str], size: int) -> frozenset[tuple[str, ...]]:
+    """Contiguous ``size``-word windows; a shorter, non-empty sequence is one shingle."""
+    if not words:
+        return frozenset()
+    if len(words) < size:
+        return frozenset({tuple(words)})
+    return frozenset(tuple(words[i : i + size]) for i in range(len(words) - size + 1))
+
+
+def jaccard[T](left: frozenset[T], right: frozenset[T]) -> float:
+    """Set overlap in ``[0, 1]``; two empty sets are identical (1.0)."""
+    union = left | right
+    if not union:
+        return 1.0
+    return len(left & right) / len(union)
+
+
+def percentile(values: Sequence[float], q: float) -> float:
+    """Nearest-rank percentile (``q`` in 0..100): always one of ``values``, never interpolated."""
+    if not values:
+        raise ValueError("percentile of empty values")
+    ordered = sorted(values)
+    rank = max(1, math.ceil(q / 100 * len(ordered)))
+    return ordered[min(rank, len(ordered)) - 1]
+
+
+def rate(numerator: int, denominator: int, *, empty: float) -> float:
+    """``numerator / denominator``, or ``empty`` when there is nothing to measure."""
+    if denominator == 0:
+        return empty
+    return numerator / denominator
+
+
+def round_metric(value: float) -> float:
+    """Round for the report, so baselines are stable across platforms."""
+    return round(value, METRIC_DECIMALS)

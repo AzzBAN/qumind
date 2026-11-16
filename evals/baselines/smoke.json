@@ -1,0 +1,404 @@
+{
+  "schema_version": 1,
+  "run": {
+    "suite": "smoke",
+    "models": "fake",
+    "started_at": "2026-11-16T04:08:24.626168Z",
+    "duration_ms": 9
+  },
+  "metrics": [
+    {
+      "name": "chunking.document_count",
+      "description": "Documents chunked.",
+      "unit": "documents",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.chunk_count",
+      "description": "Chunks produced.",
+      "unit": "chunks",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.tokens_mean",
+      "description": "Mean chunk size.",
+      "unit": "tokens",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.tokens_p10",
+      "description": "10th percentile chunk size (nearest rank).",
+      "unit": "tokens",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.tokens_p50",
+      "description": "Median chunk size (nearest rank).",
+      "unit": "tokens",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.tokens_p90",
+      "description": "90th percentile chunk size (nearest rank).",
+      "unit": "tokens",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.tokens_max",
+      "description": "Largest chunk.",
+      "unit": "tokens",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.over_max_rate",
+      "description": "Chunks above the maximum token bound.",
+      "unit": "ratio",
+      "direction": "lower_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.under_min_rate",
+      "description": "Chunks below the minimum token bound, including sections that are small on their own.",
+      "unit": "ratio",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.undersized_split_rate",
+      "description": "Chunks below the minimum that are the remainder of a section split into several.",
+      "unit": "ratio",
+      "direction": "lower_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "chunking.top_level_boundary_respect",
+      "description": "Attributed chunks whose text comes from one top-level heading group.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.section_boundary_respect",
+      "description": "Attributed chunks whose text comes from one heading section.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.source_coverage",
+      "description": "Body words present in some chunk.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.unattributed_rate",
+      "description": "Chunks with no text traceable to source.",
+      "unit": "ratio",
+      "direction": "lower_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.duplicate_rate",
+      "description": "Chunks whose word-shingle Jaccard with an earlier chunk is >= 0.8.",
+      "unit": "ratio",
+      "direction": "lower_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "chunking.token_overhead",
+      "description": "Total chunk tokens / source body tokens (overlap and heading trails raise it).",
+      "unit": "ratio",
+      "direction": "lower_is_better",
+      "tolerance": 0.05
+    },
+    {
+      "name": "chunking.latency_ms_per_document",
+      "description": "Chunker wall time per document.",
+      "unit": "ms",
+      "direction": "informational",
+      "tolerance": 0.0
+    }
+  ],
+  "measurements": [
+    {
+      "metric": "chunking.chunk_count",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 8.0
+    },
+    {
+      "metric": "chunking.chunk_count",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 6.0
+    },
+    {
+      "metric": "chunking.document_count",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 2.0
+    },
+    {
+      "metric": "chunking.document_count",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 2.0
+    },
+    {
+      "metric": "chunking.duplicate_rate",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.duplicate_rate",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.latency_ms_per_document",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 0.0483
+    },
+    {
+      "metric": "chunking.latency_ms_per_document",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.0444
+    },
+    {
+      "metric": "chunking.over_max_rate",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.over_max_rate",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.section_boundary_respect",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 0.625
+    },
+    {
+      "metric": "chunking.section_boundary_respect",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.6667
+    },
+    {
+      "metric": "chunking.source_coverage",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "chunking.source_coverage",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "chunking.token_overhead",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 0.9984
+    },
+    {
+      "metric": "chunking.token_overhead",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.9985
+    },
+    {
+      "metric": "chunking.tokens_max",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 553.0
+    },
+    {
+      "metric": "chunking.tokens_max",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 639.0
+    },
+    {
+      "metric": "chunking.tokens_mean",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 398.875
+    },
+    {
+      "metric": "chunking.tokens_mean",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 567.5
+    },
+    {
+      "metric": "chunking.tokens_p10",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 3.0
+    },
+    {
+      "metric": "chunking.tokens_p10",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 332.0
+    },
+    {
+      "metric": "chunking.tokens_p50",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 508.0
+    },
+    {
+      "metric": "chunking.tokens_p50",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 616.0
+    },
+    {
+      "metric": "chunking.tokens_p90",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 553.0
+    },
+    {
+      "metric": "chunking.tokens_p90",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 639.0
+    },
+    {
+      "metric": "chunking.top_level_boundary_respect",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 0.625
+    },
+    {
+      "metric": "chunking.top_level_boundary_respect",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.6667
+    },
+    {
+      "metric": "chunking.unattributed_rate",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.unattributed_rate",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.under_min_rate",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 0.25
+    },
+    {
+      "metric": "chunking.under_min_rate",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "chunking.undersized_split_rate",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "en"
+      },
+      "value": 0.25
+    },
+    {
+      "metric": "chunking.undersized_split_rate",
+      "labels": {
+        "chunker": "fixed_window_reference",
+        "language": "id"
+      },
+      "value": 0.0
+    }
+  ]
+}
