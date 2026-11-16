@@ -11,7 +11,7 @@
 | M1.1 Foundation | P1-00 to P1-05 | Done. Pushed on `feat/scaffold` (PR #1, CI green). |
 | M1.2 Database and control plane | P1-06 to P1-13 | **Done** (namespace routes, OpenAPI snapshot, `qumind-api` entry point, admin CLI). Commits after `00919a0` are not pushed yet. |
 | M1.3 Gateway and metering | P1-14 to P1-19 | **Done** (fakes, gateway, `usage_event` ledger, structured output with repair, prompt loader, metering service). Not pushed yet. |
-| M1.4 Documents and ingestion | P1-20 to P1-30 | **In progress.** P1-20 to P1-27 (with P1-20a, P1-21a) committed on `feat/scaffold`, not pushed. P1-27 (indexing orchestrator) is committed too (review findings recorded below, D28). Next: P1-28. |
+| M1.4 Documents and ingestion | P1-20 to P1-30 | **In progress.** P1-20 to P1-29 (with P1-20a, P1-21a) committed on `feat/scaffold`, not pushed. P1-27 (indexing orchestrator) is committed too (review findings recorded below, D28). Next: P1-28. |
 | M1.5 onward | P1-31 and later | Not started. |
 
 Verified at P1-11: GATE green (144 unit tests); integration 68 passed; combined coverage 94%. The real DB, Redis, and model-server readiness probes in `qumind/api/health.py` have no tests against live services yet.
@@ -388,6 +388,7 @@ Tests first: `test_upload_pdf_stores_file_and_enqueues_index`, `test_upload_over
 Verify: GATE+I and snapshot check.
 
 **P1-30: HTTPS file fetch (SSRF-safe).** `python-coder`. Depends on: P1-29.
+P1-29 notes (2026-11-16, QA): (1) first step of P1-30: split `core/documents/service.py` (588 lines) by moving `CleanupOutcome`, `cleanup_backoff`, `delete_stored_files` and the store Protocols into `core/documents/cleanup.py` (and a protocols module). (2) A file route requires an existing document (`PUT` without content first, then upload, 404 otherwise); the fetch route follows the same rule. (3) Upload media type is strict (the part's `Content-Type` against the parser allow-list, no extension fallback); revisit if a client needs `application/octet-stream`.
 Files: `qumind/core/ingestion/fetcher.py`. HTTPS only; resolve DNS and reject loopback, private, link-local, and metadata ranges; no redirects except re-validated HTTPS; streaming size cap; timeout. Fetched once by the worker task.
 Tests first: `test_http_url_rejected`, `test_private_ip_rejected`, `test_redirect_to_private_rejected`, `test_stream_exceeding_cap_aborts`, `test_fetched_once`.
 Verify: GATE.
