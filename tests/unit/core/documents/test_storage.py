@@ -6,6 +6,7 @@ import pytest
 from qumind.core.documents.storage import (
     InvalidStorageKeyError,
     LocalDiskFileStore,
+    StoredFileMissing,
     storage_key,
     storage_prefix,
 )
@@ -27,7 +28,7 @@ async def test_put_get_delete_roundtrip(store: LocalDiskFileStore) -> None:
     assert await store.get(key) == b"hello"
 
     await store.delete_prefix(key)
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(StoredFileMissing):
         await store.get(key)
 
 
@@ -41,7 +42,7 @@ async def test_delete_prefix_removes_only_that_namespace(store: LocalDiskFileSto
 
     await store.delete_prefix(storage_prefix(client, ns_a))
 
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(StoredFileMissing):
         await store.get(key_a)
     assert await store.get(key_b) == b"b"
 
@@ -60,12 +61,12 @@ async def test_delete_prefix_removes_only_that_document_or_collection(
 
     await store.delete_prefix(storage_prefix(client, ns, col, doc))
     for gone in (k1, k1b):
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(StoredFileMissing):
             await store.get(gone)
     assert await store.get(k2) == b"x"
 
     await store.delete_prefix(storage_prefix(client, ns, col))
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(StoredFileMissing):
         await store.get(k2)
     assert await store.get(k3) == b"x"
 
@@ -108,3 +109,10 @@ async def test_symlink_escape_is_rejected(store: LocalDiskFileStore, tmp_path: P
 
     with pytest.raises(InvalidStorageKeyError):
         await store.get("link/secret")
+
+
+async def test_get_missing_object_raises_stored_file_missing(store: LocalDiskFileStore) -> None:
+    with pytest.raises(StoredFileMissing) as info:
+        await store.get(storage_key(*_ids()))
+
+    assert info.value.code == "stored_file_missing"

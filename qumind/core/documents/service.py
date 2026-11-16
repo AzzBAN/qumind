@@ -1,5 +1,11 @@
 """Collection and document upsert/delete semantics (spec §6.4, D16, D18, D19).
 
+Inline content is written through the ``FileStore`` as an immutable ``document_file`` object
+(D25) and becomes the single current source (D26). Write order: fence, collection lookup, lock or
+insert the document row, plan the outcome, write the object, supersede the old source and insert
+the new one; the caller commits. A failure before commit leaves an unreferenced object that goes
+with its prefix (no compensating delete).
+
 Every write method runs inside a unit of work supplied by the caller, and takes the D17 write
 fence as its first database statement. Indexing and file cleanup are queued by the caller
 after commit (``should_index``, the returned ``StorageDeletionRead``); nothing here enqueues.
@@ -15,8 +21,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from qumind.core.documents.errors import CollectionNotFound, DocumentNotFound, DocumentTooLarge
 from qumind.core.documents.hashing import hash_text
-from qumind.core.documents.models import Collection, Document, DocumentStatus, StorageDeletion
-from qumind.core.documents.repo import CollectionRepo, DocumentRepo, StorageDeletionRepo
+from qumind.core.documents.models import (
+    Collection,
+    Document,
+    DocumentFile,
+    DocumentFileOrigin,
+    DocumentFileStatus,
+    DocumentStatus,
+    StorageDeletion,
+)
+from qumind.core.documents.repo import (
+    CollectionRepo,
+    DocumentFileRepo,
+    DocumentRepo,
+    StorageDeletionRepo,
+)
 from qumind.core.documents.schemas import (
     CollectionRead,
     CollectionUpsert,
@@ -27,7 +46,7 @@ from qumind.core.documents.schemas import (
     DocumentUpsertResult,
     StorageDeletionRead,
 )
-from qumind.core.documents.storage import storage_prefix
+from qumind.core.documents.storage import FileStore, storage_key, storage_prefix
 from qumind.core.tenancy.service import acquire_write_fence
 
 INSERT_ATTEMPTS = 2
@@ -43,6 +62,7 @@ class CollectionStore(Protocol):
         external_key: str,
         *,
         title: str | None,
+        clear_title: bool = False,
         metadata: dict[str, Any] | None,
     ) -> Collection: ...
 
@@ -93,6 +113,31 @@ class DocumentStore(Protocol):
     ) -> bool: ...
 
 
+class DocumentFileStore(Protocol):
+    async def get_current(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> DocumentFile | None: ...
+
+    async def supersede_current(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> bool: ...
+
+    async def insert(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        file_id: uuid.UUID,
+        origin: DocumentFileOrigin,
+        storage_key: str,
+        mime_type: str,
+        size_bytes: int,
+        content_hash: str,
+        status: DocumentFileStatus = DocumentFileStatus.STORED,
+    ) -> DocumentFile: ...
+
+
 class StorageDeletionStore(Protocol):
     async def insert(
         self, session: AsyncSession, namespace_id: uuid.UUID, storage_prefix: str
@@ -124,6 +169,7 @@ def plan_upsert(existing: Document, data: DocumentUpsert, new_hash: str | None) 
     path = [s.model_dump() for s in data.path] if data.path is not None else None
     changed_path = path if path is not None and path != existing.path else None
     changed_title = data.title if data.title is not None and data.title != existing.title else None
+    clear_title = data.clears_title and existing.title is not None
     changed_meta = (
         data.metadata if data.metadata is not None and data.metadata != existing.metadata_ else None
     )
@@ -137,7 +183,10 @@ def plan_upsert(existing: Document, data: DocumentUpsert, new_hash: str | None) 
         or existing.content_hash != existing.indexed_content_hash
     )
     has_metadata_change = (
-        changed_path is not None or changed_title is not None or changed_meta is not None
+        changed_path is not None
+        or changed_title is not None
+        or clear_title
+        or changed_meta is not None
     )
 
     if is_content_changed:
@@ -153,6 +202,7 @@ def plan_upsert(existing: Document, data: DocumentUpsert, new_hash: str | None) 
     changes = DocumentChanges(
         path=changed_path,
         title=changed_title,
+        clear_title=clear_title,
         metadata=changed_meta,
         source_updated_at=new_source,
         content_hash=new_hash if is_content_changed else None,
@@ -168,12 +218,16 @@ class DocumentService:
         max_document_bytes: int,
         collections: CollectionStore | None = None,
         documents: DocumentStore | None = None,
+        files: DocumentFileStore | None = None,
+        file_store: FileStore,
         deletions: StorageDeletionStore | None = None,
         fence: WriteFence = acquire_write_fence,
     ) -> None:
         self._max_document_bytes = max_document_bytes
         self._collections: CollectionStore = collections or CollectionRepo()
         self._documents: DocumentStore = documents or DocumentRepo()
+        self._files: DocumentFileStore = files or DocumentFileRepo()
+        self._file_store = file_store
         self._deletions: StorageDeletionStore = deletions or StorageDeletionRepo()
         self._fence = fence
 
@@ -186,13 +240,19 @@ class DocumentService:
     ) -> CollectionRead:
         await self._fence(session, namespace_id)
         row = await self._collections.upsert(
-            session, namespace_id, collection_key, title=data.title, metadata=data.metadata
+            session,
+            namespace_id,
+            collection_key,
+            title=data.title,
+            clear_title=data.clears_title,
+            metadata=data.metadata,
         )
         return CollectionRead.from_row(row)
 
     async def upsert_document(
         self,
         session: AsyncSession,
+        client_app_id: uuid.UUID,
         namespace_id: uuid.UUID,
         collection_key: str,
         document_key: str,
@@ -207,7 +267,9 @@ class DocumentService:
                 session, namespace_id, collection.id, document_key, for_update=True
             )
             if existing is not None:
-                return await self._update(session, namespace_id, existing, data, new_hash)
+                return await self._update(
+                    session, client_app_id, namespace_id, existing, data, new_hash
+                )
             created = await self._documents.insert_if_absent(
                 session,
                 namespace_id,
@@ -220,6 +282,17 @@ class DocumentService:
                 source_updated_at=data.source_updated_at,
             )
             if created is not None:
+                if new_hash is not None and data.content is not None:
+                    await self._replace_source(
+                        session,
+                        client_app_id,
+                        namespace_id,
+                        created,
+                        data=data.content.encode("utf-8"),
+                        content_hash=new_hash,
+                        mime_type=data.content_type,
+                        origin=DocumentFileOrigin.INLINE,
+                    )
                 return self._result(created, DocumentOutcome.CREATED, should_index=bool(new_hash))
             # A concurrent writer created it between our read and insert: re-read and update.
         msg = "document upsert lost the insert race twice"
@@ -274,15 +347,64 @@ class DocumentService:
             raise DocumentNotFound
         return DocumentRead.from_row(doc)
 
+    async def _replace_source(
+        self,
+        session: AsyncSession,
+        client_app_id: uuid.UUID,
+        namespace_id: uuid.UUID,
+        document: Document,
+        *,
+        data: bytes,
+        content_hash: str,
+        mime_type: str,
+        origin: DocumentFileOrigin,
+    ) -> DocumentFile:
+        """Write a new immutable object, supersede the current source, insert the new one (D25).
+
+        Shared by inline ``PUT`` and (P1-29) uploads. The object is written before the rows; if
+        the commit later fails the object is unreferenced and goes with its prefix.
+        """
+        file_id = uuid.uuid4()
+        key = storage_key(client_app_id, namespace_id, document.collection_id, document.id, file_id)
+        await self._file_store.put(key, data)
+        await self._files.supersede_current(session, namespace_id, document.id)
+        return await self._files.insert(
+            session,
+            namespace_id,
+            document.id,
+            file_id=file_id,
+            origin=origin,
+            storage_key=key,
+            mime_type=mime_type,
+            size_bytes=len(data),
+            content_hash=content_hash,
+        )
+
     async def _update(
         self,
         session: AsyncSession,
+        client_app_id: uuid.UUID,
         namespace_id: uuid.UUID,
         existing: Document,
         data: DocumentUpsert,
         new_hash: str | None,
     ) -> DocumentUpsertResult:
         plan = plan_upsert(existing, data, new_hash)
+        if (
+            plan.outcome is DocumentOutcome.CONTENT_CHANGED
+            and data.content is not None
+            and new_hash is not None
+        ):
+            await self._replace_source(
+                session,
+                client_app_id,
+                namespace_id,
+                existing,
+                data=data.content.encode("utf-8"),
+                content_hash=new_hash,
+                mime_type=data.content_type,
+                origin=DocumentFileOrigin.INLINE,
+            )
         row = existing
         if not plan.changes.is_empty:
             updated = await self._documents.apply_changes(

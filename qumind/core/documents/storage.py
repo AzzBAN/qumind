@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Protocol
 
-from qumind.core.errors import InvalidInputError
+from qumind.core.errors import InvalidInputError, QumindError
 
 _SEPARATOR = "/"
 _FORBIDDEN_SEGMENTS = frozenset({"", ".", ".."})
@@ -24,10 +24,19 @@ class InvalidStorageKeyError(InvalidInputError):
     default_message = "The storage key is invalid"
 
 
+class StoredFileMissing(QumindError):  # noqa: N818  # mirrors DocumentNotFound naming
+    """A ``document_file`` row points at an object the store no longer has."""
+
+    code = "stored_file_missing"
+    default_message = "The stored file is missing"
+
+
 class FileStore(Protocol):
     async def put(self, key: str, data: bytes) -> None: ...
 
-    async def get(self, key: str) -> bytes: ...
+    async def get(self, key: str) -> bytes:
+        """Raises ``StoredFileMissing`` when the object does not exist."""
+        ...
 
     async def delete_prefix(self, prefix: str) -> None:
         """Delete everything under ``prefix`` (whole segments). Missing prefix is a no-op."""
@@ -80,7 +89,10 @@ class LocalDiskFileStore:
 
     async def get(self, key: str) -> bytes:
         path = self._resolve(key)
-        return await asyncio.to_thread(path.read_bytes)
+        try:
+            return await asyncio.to_thread(path.read_bytes)
+        except FileNotFoundError as e:
+            raise StoredFileMissing from e
 
     async def delete_prefix(self, prefix: str) -> None:
         path = self._resolve(prefix)

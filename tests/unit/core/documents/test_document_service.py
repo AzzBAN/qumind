@@ -3,11 +3,18 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qumind.core.documents.errors import CollectionNotFound, DocumentNotFound, DocumentTooLarge
 from qumind.core.documents.hashing import hash_text
-from qumind.core.documents.models import Document, DocumentStatus
+from qumind.core.documents.models import (
+    Document,
+    DocumentFile,
+    DocumentFileOrigin,
+    DocumentFileStatus,
+    DocumentStatus,
+)
 from qumind.core.documents.schemas import (
     CollectionUpsert,
     DocumentOutcome,
@@ -18,7 +25,13 @@ from qumind.core.documents.schemas import (
 from qumind.core.documents.service import DocumentService
 from qumind.core.documents.storage import storage_prefix
 from qumind.core.errors import PayloadTooLargeError
-from tests.unit.core.documents.fake_stores import FakeCollections, FakeDeletions, FakeDocuments
+from tests.unit.core.documents.fake_stores import (
+    FakeCollections,
+    FakeDeletions,
+    FakeDocuments,
+    FakeFiles,
+    FakeFileStore,
+)
 
 NS = uuid.uuid4()
 APP = uuid.uuid4()
@@ -33,24 +46,34 @@ class Harness:
         self.documents = FakeDocuments()
         self.deletions = FakeDeletions()
         self.fenced: list[uuid.UUID] = []
+        self.events: list[str] = []
+        self.files = FakeFiles(self.events)
+        self.store = FakeFileStore(self.events)
         self.service = DocumentService(
             max_document_bytes=MAX_BYTES,
             collections=self.collections,
             documents=self.documents,
+            files=self.files,
+            file_store=self.store,
             deletions=self.deletions,
             fence=self._fence,
         )
 
     async def _fence(self, session: AsyncSession, namespace_id: uuid.UUID) -> None:
+        self.events.append("fence")
         self.fenced.append(namespace_id)
 
     async def put(
         self, content: str | None = "hello", key: str = "d", **kw: object
     ) -> DocumentUpsertResult:
         await self.service.upsert_collection(SESSION, NS, "c", CollectionUpsert())
+        body = dict(kw) if content is None else {"content": content, **kw}
         return await self.service.upsert_document(
-            SESSION, NS, "c", key, DocumentUpsert.model_validate({"content": content, **kw})
+            SESSION, APP, NS, "c", key, DocumentUpsert.model_validate(body)
         )
+
+    def current_files(self) -> list[DocumentFile]:
+        return [f for f in self.files.rows if f.superseded_at is None]
 
     def only_doc(self) -> Document:
         return next(iter(self.documents.rows.values()))
@@ -243,7 +266,7 @@ async def test_limit_counts_utf8_bytes_not_characters(h: Harness) -> None:
 
 async def test_document_in_missing_collection_is_not_found(h: Harness) -> None:
     with pytest.raises(CollectionNotFound):
-        await h.service.upsert_document(SESSION, NS, "nope", "d", DocumentUpsert(content="x"))
+        await h.service.upsert_document(SESSION, APP, NS, "nope", "d", DocumentUpsert(content="x"))
 
 
 async def test_writes_take_the_write_fence_first(h: Harness) -> None:
@@ -302,3 +325,225 @@ async def test_other_namespace_cannot_see_document(h: Harness) -> None:
 
     with pytest.raises(CollectionNotFound):
         await h.service.get_document(SESSION, uuid.uuid4(), "c", "d")
+
+
+async def test_put_with_new_content_stores_inline_source_as_current(h: Harness) -> None:
+    await h.put("hello")
+
+    (current,) = h.current_files()
+    doc = h.only_doc()
+    assert current.origin == DocumentFileOrigin.INLINE
+    assert current.status == DocumentFileStatus.STORED
+    assert current.mime_type == "text/markdown"
+    assert current.size_bytes == len(b"hello")
+    assert current.content_hash == hash_text("hello")
+    assert h.store.objects == {current.storage_key: b"hello"}
+    prefix = storage_prefix(APP, NS, doc.collection_id, doc.id)
+    assert current.storage_key.startswith(prefix + "/")
+
+
+async def test_put_with_changed_content_supersedes_previous_source_and_keeps_it(
+    h: Harness,
+) -> None:
+    await h.put("hello")
+    first = h.current_files()[0]
+
+    await h.put("changed")
+
+    (current,) = h.current_files()
+    assert current.id != first.id
+    assert first.superseded_at is not None
+    assert len(h.files.rows) == 2
+    assert h.store.objects[first.storage_key] == b"hello"  # replaced files are kept (D21)
+    assert h.store.objects[current.storage_key] == b"changed"
+
+
+async def test_unchanged_content_writes_no_object(h: Harness) -> None:
+    await h.put("hello")
+    mark_indexed(h)
+    h.events.clear()
+
+    result = await h.put("hello")
+
+    assert result.outcome is DocumentOutcome.UNCHANGED
+    assert "put" not in h.events
+    assert len(h.store.objects) == 1
+    assert len(h.files.rows) == 1
+
+
+async def test_stale_put_writes_no_object(h: Harness) -> None:
+    await h.put("hello", source_updated_at=T0)
+
+    result = await h.put("other", source_updated_at=T0 - timedelta(days=1))
+
+    assert result.outcome is DocumentOutcome.STALE_IGNORED
+    assert len(h.store.objects) == 1
+    assert h.current_files()[0].content_hash == hash_text("hello")
+
+
+async def test_metadata_only_put_keeps_current_source(h: Harness) -> None:
+    await h.put("hello")
+    mark_indexed(h)
+    first = h.current_files()[0]
+
+    result = await h.put(None, metadata={"a": 1})
+
+    assert result.outcome is DocumentOutcome.METADATA_CHANGED
+    assert h.current_files() == [first]
+    assert len(h.store.objects) == 1
+
+
+async def test_reindex_queued_writes_no_object(h: Harness) -> None:
+    await h.put("hello")
+    h.only_doc().status = DocumentStatus.FAILED.value
+
+    result = await h.put("hello")
+
+    assert result.outcome is DocumentOutcome.REINDEX_QUEUED
+    assert len(h.store.objects) == 1
+    assert len(h.files.rows) == 1
+
+
+async def test_create_without_content_writes_no_object(h: Harness) -> None:
+    await h.put(None)
+
+    assert h.store.objects == {}
+    assert h.files.rows == []
+
+
+async def test_content_added_to_contentless_document_stores_source(h: Harness) -> None:
+    await h.put(None)
+
+    result = await h.put("hello")
+
+    assert result.outcome is DocumentOutcome.CONTENT_CHANGED
+    assert len(h.current_files()) == 1
+
+
+async def test_document_content_hash_matches_current_source_hash(h: Harness) -> None:
+    await h.put("hello")
+    await h.put("changed")
+
+    assert h.only_doc().content_hash == h.current_files()[0].content_hash == hash_text("changed")
+
+
+async def test_failed_object_write_rolls_back_rows(h: Harness) -> None:
+    h.store.fail_on_put = True
+
+    with pytest.raises(OSError, match="disk full"):
+        await h.put("hello")
+
+    assert h.files.rows == []  # no file row is ever inserted before the object exists
+    assert h.store.objects == {}
+
+
+async def test_object_written_before_failed_commit_is_unreferenced(h: Harness) -> None:
+    await h.put("hello")
+    doc = h.only_doc()
+
+    # A caller whose commit fails drops its rows; the object stays under the document prefix.
+    h.files.rows.clear()
+    (key,) = h.store.objects
+    assert key.startswith(storage_prefix(APP, NS, doc.collection_id, doc.id) + "/")
+    await h.store.delete_prefix(storage_prefix(APP, NS, doc.collection_id, doc.id))
+    assert h.store.objects == {}
+
+
+async def test_inline_object_written_after_write_fence_acquired(h: Harness) -> None:
+    await h.put("hello")
+
+    assert h.events.index("fence") < h.events.index("put")
+    assert h.events.index("put") < h.events.index("insert_file")
+
+
+async def test_supersede_runs_between_object_write_and_new_row_on_change(h: Harness) -> None:
+    await h.put("hello")
+    h.events.clear()
+
+    await h.put("changed")
+
+    assert h.events == ["fence", "fence", "put", "supersede", "insert_file"]
+
+
+async def test_explicit_null_title_clears_title(h: Harness) -> None:
+    await h.put("hello", title="T")
+    mark_indexed(h)
+
+    result = await h.put(None, title=None)
+
+    assert result.outcome is DocumentOutcome.METADATA_CHANGED
+    assert h.only_doc().title is None
+
+
+async def test_explicit_null_title_on_untitled_document_is_unchanged(h: Harness) -> None:
+    await h.put("hello")
+    mark_indexed(h)
+
+    result = await h.put(None, title=None)
+
+    assert result.outcome is DocumentOutcome.UNCHANGED
+
+
+async def test_omitted_title_leaves_title_unchanged(h: Harness) -> None:
+    await h.put("hello", title="T")
+
+    await h.put(None, metadata={"a": 1})
+
+    assert h.only_doc().title == "T"
+
+
+@pytest.mark.parametrize("field", ["content", "path", "metadata"])
+def test_explicit_null_path_or_metadata_or_content_is_rejected(field: str) -> None:
+    with pytest.raises(ValidationError):
+        DocumentUpsert.model_validate({field: None})
+
+
+def test_explicit_null_collection_metadata_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        CollectionUpsert.model_validate({"metadata": None})
+
+
+async def test_collection_explicit_null_title_clears_title(h: Harness) -> None:
+    await h.service.upsert_collection(SESSION, NS, "c", CollectionUpsert(title="T"))
+
+    read = await h.service.upsert_collection(
+        SESSION, NS, "c", CollectionUpsert.model_validate({"title": None})
+    )
+
+    assert read.title is None
+
+
+async def test_collection_omitted_title_leaves_title_unchanged(h: Harness) -> None:
+    await h.service.upsert_collection(SESSION, NS, "c", CollectionUpsert(title="T"))
+
+    read = await h.service.upsert_collection(SESSION, NS, "c", CollectionUpsert(metadata={"a": 1}))
+
+    assert read.title == "T"
+
+
+async def test_content_type_defaults_to_markdown(h: Harness) -> None:
+    await h.put("hello")
+
+    assert DocumentUpsert(content="x").content_type == "text/markdown"
+    assert h.current_files()[0].mime_type == "text/markdown"
+
+
+async def test_content_type_text_plain_is_stored_as_mime_type(h: Harness) -> None:
+    await h.put("hello", content_type="text/plain")
+
+    assert h.current_files()[0].mime_type == "text/plain"
+
+
+def test_unsupported_content_type_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        DocumentUpsert.model_validate({"content": "x", "content_type": "application/pdf"})
+
+
+async def test_content_type_change_alone_does_not_reindex_or_write(h: Harness) -> None:
+    await h.put("hello")
+    mark_indexed(h)
+
+    result = await h.put("hello", content_type="text/plain")
+
+    assert result.outcome is DocumentOutcome.UNCHANGED
+    assert h.current_files()[0].mime_type == "text/markdown"

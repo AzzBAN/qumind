@@ -15,6 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from qumind.core.documents.models import (
     Collection,
     Document,
+    DocumentFile,
+    DocumentFileOrigin,
+    DocumentFileStatus,
     DocumentStatus,
     StorageDeletion,
 )
@@ -29,14 +32,20 @@ class CollectionRepo:
         external_key: str,
         *,
         title: str | None,
+        clear_title: bool = False,
         metadata: dict[str, Any] | None,
     ) -> Collection:
-        """Insert, or update only the provided fields (``None`` = keep). Returns the row."""
+        """Insert, or update only the provided fields (``None`` = keep). Returns the row.
+
+        ``clear_title`` sets the title to NULL on an existing row (D27); ``title`` wins if both.
+        """
         insert_values: dict[str, Any] = {"namespace_id": namespace_id, "external_key": external_key}
         set_values: dict[str, Any] = {"updated_at": func.now()}
         if title is not None:
             insert_values["title"] = title
             set_values["title"] = title
+        elif clear_title:
+            set_values["title"] = None
         if metadata is not None:
             insert_values["metadata"] = metadata
             set_values["metadata"] = metadata
@@ -170,6 +179,8 @@ class DocumentRepo:
         ):
             if value is not None:
                 values[column] = value
+        if changes.clear_title and changes.title is None:
+            values["title"] = None
         if changes.reset_for_indexing:
             values["status"] = DocumentStatus.PENDING.value
             values["index_error"] = None
@@ -192,6 +203,81 @@ class DocumentRepo:
             .returning(Document.id)
         )
         return (await session.execute(stmt)).scalar_one_or_none() is not None
+
+
+class DocumentFileRepo:
+    """Content source versions; ``superseded_at IS NULL`` marks the current one (D26)."""
+
+    async def get_current(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> DocumentFile | None:
+        stmt = select(DocumentFile).where(
+            DocumentFile.namespace_id == namespace_id,
+            DocumentFile.document_id == document_id,
+            DocumentFile.superseded_at.is_(None),
+        )
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    async def supersede_current(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> bool:
+        """Mark the current row superseded. ``False`` when the document had no current source."""
+        stmt = (
+            update(DocumentFile)
+            .where(
+                DocumentFile.namespace_id == namespace_id,
+                DocumentFile.document_id == document_id,
+                DocumentFile.superseded_at.is_(None),
+            )
+            .values(superseded_at=func.now(), updated_at=func.now())
+            .returning(DocumentFile.id)
+            .execution_options(synchronize_session=False)
+        )
+        return (await session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def insert(
+        self,
+        session: AsyncSession,
+        namespace_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        file_id: uuid.UUID,
+        origin: DocumentFileOrigin,
+        storage_key: str,
+        mime_type: str,
+        size_bytes: int,
+        content_hash: str,
+        status: DocumentFileStatus = DocumentFileStatus.STORED,
+    ) -> DocumentFile:
+        """Insert a current row. Supersede the previous one first (partial unique index)."""
+        row = DocumentFile(
+            id=file_id,
+            namespace_id=namespace_id,
+            document_id=document_id,
+            origin=origin.value,
+            storage_key=storage_key,
+            mime_type=mime_type,
+            size_bytes=size_bytes,
+            content_hash=content_hash,
+            status=status.value,
+        )
+        session.add(row)
+        await session.flush()
+        return row
+
+    async def list_for_document(
+        self, session: AsyncSession, namespace_id: uuid.UUID, document_id: uuid.UUID
+    ) -> list[DocumentFile]:
+        """All versions, oldest first (the current one is last)."""
+        stmt = (
+            select(DocumentFile)
+            .where(
+                DocumentFile.namespace_id == namespace_id,
+                DocumentFile.document_id == document_id,
+            )
+            .order_by(DocumentFile.superseded_at.asc().nulls_last(), DocumentFile.created_at)
+        )
+        return list((await session.execute(stmt)).scalars())
 
 
 class StorageDeletionRepo:
