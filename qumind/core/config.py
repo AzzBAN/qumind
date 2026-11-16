@@ -9,6 +9,7 @@ because Qumind only talks to self-hosted OpenAI-compatible servers.
 """
 
 from enum import StrEnum
+from pathlib import Path
 from typing import Self
 from urllib.parse import urlparse
 
@@ -19,6 +20,7 @@ DEFAULT_EMBEDDING_DIMENSIONS = 1024
 DEFAULT_MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
 DEFAULT_MAX_CHUNKS_PER_DOCUMENT = 2000
 DEFAULT_MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
+DEFAULT_FILE_STORAGE_ROOT = Path("./data/files")
 DEFAULT_API_HOST = "127.0.0.1"
 DEFAULT_API_PORT = 8000
 MAX_PORT = 65535
@@ -146,6 +148,10 @@ class Settings(BaseSettings):
     max_document_bytes: int = Field(default=DEFAULT_MAX_DOCUMENT_BYTES, ge=1)
     max_chunks_per_document: int = Field(default=DEFAULT_MAX_CHUNKS_PER_DOCUMENT, ge=1)
     max_request_body_bytes: int = Field(default=DEFAULT_MAX_REQUEST_BODY_BYTES, ge=1)
+    file_storage_root: Path = Field(
+        default=DEFAULT_FILE_STORAGE_ROOT,
+        description="Root directory for original uploaded files (LocalDiskFileStore)",
+    )
 
     api_key_pepper: SecretStr
     secret_encryption_key: SecretStr
