@@ -49,3 +49,16 @@ class DocumentUnreadable(DocumentParseError):  # noqa: N818  # name mirrors its 
 
     def __init__(self, media_type: str, *, reason: UnreadableReason) -> None:
         super().__init__(data={"media_type": media_type, "reason": reason})
+
+
+class TooManyChunks(QumindError):  # noqa: N818  # name mirrors its stable code
+    """The document needs more chunks than the configured limit (D19). Never truncated.
+
+    Raised while indexing; the indexing run records ``code`` as the document's ``index_error``.
+    """
+
+    code: ClassVar[str] = "too_many_chunks"
+    default_message: ClassVar[str] = "The document is too large to index"
+
+    def __init__(self, *, max_chunks: int) -> None:
+        super().__init__(data={"max_chunks": max_chunks})

@@ -19,6 +19,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 DEFAULT_EMBEDDING_DIMENSIONS = 1024
 DEFAULT_MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
 DEFAULT_MAX_CHUNKS_PER_DOCUMENT = 2000
+DEFAULT_CHUNK_MIN_TOKENS = 300  # spec §6.5 step 2
+DEFAULT_CHUNK_MAX_TOKENS = 800
+DEFAULT_CHUNK_OVERLAP_TOKENS = 64
+MIN_CHUNK_MAX_TOKENS = 32
+# Overlap may take at most this share (1/N) of a chunk, so a split always leaves room for body.
+CHUNK_OVERLAP_MAX_SHARE_DIVISOR = 4
 DEFAULT_MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
 DEFAULT_FILE_STORAGE_ROOT = Path("./data/files")
 DEFAULT_API_HOST = "127.0.0.1"
@@ -102,6 +108,31 @@ class ModelRoleSettings(BaseModel):
     output_cost_micros_per_1m_tokens: int | None = Field(default=None, ge=0)
 
 
+class ChunkingSettings(BaseModel):
+    """Chunk sizing for indexing (spec §6.5 step 2), in core heuristic tokens (plan B6).
+
+    ``min_tokens`` is a target, not a guarantee: a section that is small on its own stays one
+    small chunk, because chunks never cross top-level headings. ``max_tokens`` is a hard cap.
+    ``overlap_tokens`` is repeated from the end of a chunk at the start of the next one when a
+    section is split, and may be at most a quarter of ``max_tokens``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    min_tokens: int = Field(default=DEFAULT_CHUNK_MIN_TOKENS, ge=1)
+    max_tokens: int = Field(default=DEFAULT_CHUNK_MAX_TOKENS, ge=MIN_CHUNK_MAX_TOKENS)
+    overlap_tokens: int = Field(default=DEFAULT_CHUNK_OVERLAP_TOKENS, ge=0)
+
+    @model_validator(mode="after")
+    def _check_bounds(self) -> Self:
+        if self.min_tokens >= self.max_tokens:
+            raise ValueError("chunking min_tokens must be below max_tokens")
+        if self.overlap_tokens * CHUNK_OVERLAP_MAX_SHARE_DIVISOR > self.max_tokens:
+            msg = f"chunking overlap_tokens may be at most 1/{CHUNK_OVERLAP_MAX_SHARE_DIVISOR}"
+            raise ValueError(f"{msg} of max_tokens")
+        return self
+
+
 class ModelRetrySettings(BaseModel):
     """Gateway retry policy for transient model-server failures (timeouts, 429, 5xx).
 
@@ -147,6 +178,7 @@ class Settings(BaseSettings):
 
     max_document_bytes: int = Field(default=DEFAULT_MAX_DOCUMENT_BYTES, ge=1)
     max_chunks_per_document: int = Field(default=DEFAULT_MAX_CHUNKS_PER_DOCUMENT, ge=1)
+    chunking: ChunkingSettings = Field(default_factory=ChunkingSettings)
     max_request_body_bytes: int = Field(default=DEFAULT_MAX_REQUEST_BODY_BYTES, ge=1)
     file_storage_root: Path = Field(
         default=DEFAULT_FILE_STORAGE_ROOT,
