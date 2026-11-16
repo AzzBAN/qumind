@@ -13,6 +13,14 @@ from qumind.api.deps import ReadinessCheck
 from qumind.core.auth.errors import InvalidApiKey
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.config import Env, Settings
+from qumind.core.documents.models import DocumentStatus
+from qumind.core.documents.schemas import (
+    CollectionRead,
+    CollectionUpsert,
+    DocumentOutcome,
+    DocumentUpsert,
+    DocumentUpsertResult,
+)
 from qumind.core.tenancy.errors import NamespaceNotFound
 from qumind.core.tenancy.models import NamespaceStatus
 from qumind.core.tenancy.schemas import NamespaceRead
@@ -74,6 +82,64 @@ class FakeNamespaces:
         return row
 
 
+class FakeDocuments:
+    """Records calls; returns canned results (one client app)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
+
+    async def put_collection(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        data: CollectionUpsert,
+    ) -> CollectionRead:
+        self.calls.append(("put_collection", (namespace_key, collection_key, data)))
+        now = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+        return CollectionRead(
+            id=uuid.uuid4(),
+            external_key=collection_key,
+            title=data.title,
+            metadata={},
+            created_at=now,
+            updated_at=now,
+        )
+
+    async def delete_collection(
+        self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str
+    ) -> None:
+        self.calls.append(("delete_collection", (namespace_key, collection_key)))
+
+    async def put_document(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        data: DocumentUpsert,
+    ) -> DocumentUpsertResult:
+        self.calls.append(("put_document", (namespace_key, collection_key, document_key, data)))
+        return DocumentUpsertResult(
+            document_id=uuid.uuid4(),
+            collection_id=uuid.uuid4(),
+            document_key=document_key,
+            status=DocumentStatus.PENDING,
+            outcome=DocumentOutcome.CREATED,
+            should_index=True,
+            content_hash="h",
+        )
+
+    async def delete_document(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+    ) -> None:
+        self.calls.append(("delete_document", (namespace_key, collection_key, document_key)))
+
+
 class FakeCheck:
     def __init__(self, name: str, *, fail: bool = False) -> None:
         self.name = name
@@ -117,6 +183,7 @@ async def make_client() -> AsyncIterator[ClientFactory]:
             auth=FakeAuth(),
             readiness=checks,
             namespaces=FakeNamespaces(),
+            documents=FakeDocuments(),
         )
         factory.app = app  # type: ignore[attr-defined]  # test convenience
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions)

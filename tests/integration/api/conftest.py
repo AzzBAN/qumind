@@ -6,13 +6,18 @@ from dataclasses import dataclass
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from pydantic import SecretStr
 
 from qumind.api.app import create_app
 from qumind.core.auth.keys import generate_key
 from qumind.core.auth.service import AuthService
 from qumind.core.db.session import Database
+from qumind.core.documents.service import DocumentService
+from qumind.core.ingestion.commands import DocumentCommands
+from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.tenancy.commands import NamespaceCommands
+from tests.fakes.file_store import FakeFileStore
 from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine, seed_api_key, seed_client_app
 from tests.unit.api.conftest import make_settings
@@ -40,14 +45,49 @@ def seed_app(migrated_db: DbUrls) -> SeedApp:
     return _seed
 
 
+MAX_DOCUMENT_BYTES = 200
+
+
 @pytest.fixture
-async def api(app_db: Database) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(
+def queue() -> InMemoryTaskQueue:
+    return InMemoryTaskQueue()
+
+
+@pytest.fixture
+def file_store() -> FakeFileStore:
+    return FakeFileStore()
+
+
+def _build_app(app_db: Database, queue: InMemoryTaskQueue, store: FakeFileStore) -> FastAPI:
+    return create_app(
         make_settings(),
         auth=AuthService(app_db.control_plane_session, PEPPER),
         readiness=[],
         namespaces=NamespaceCommands(app_db),
+        documents=DocumentCommands(
+            app_db,
+            DocumentService(max_document_bytes=MAX_DOCUMENT_BYTES, file_store=store),
+            queue,
+        ),
     )
-    transport = httpx.ASGITransport(app=app)
+
+
+@pytest.fixture
+async def api(
+    app_db: Database, queue: InMemoryTaskQueue, file_store: FakeFileStore
+) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=_build_app(app_db, queue, file_store))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
+
+
+@pytest.fixture
+async def api_no_raise(
+    app_db: Database, queue: InMemoryTaskQueue, file_store: FakeFileStore
+) -> AsyncIterator[httpx.AsyncClient]:
+    """Like ``api`` but unhandled server errors come back as 500 responses."""
+    transport = httpx.ASGITransport(
+        app=_build_app(app_db, queue, file_store), raise_app_exceptions=False
+    )
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client

@@ -254,3 +254,29 @@ async def test_put_namespace_on_purging_key_raises_purging_not_not_found(
     async with app_db.unit_of_work(RlsContext(client_app_id=app_a)) as s:
         with pytest.raises(NamespacePurging):
             await SVC.put_namespace(s, app_a, "going")
+
+
+async def test_namespace_repo_filters_by_client_app_even_when_rls_shows_other_rows(
+    app_db: Database, apps: tuple[uuid.UUID, uuid.UUID], migrated_db: DbUrls
+) -> None:
+    """RLS context shows B's row to A's lookup; only the explicit client_app filter hides it."""
+    app_a, app_b = apps
+    async with owner_engine(migrated_db) as eng:
+        ns_a = await seed_namespace(eng, app_a, "ns")
+        ns_b = await seed_namespace(eng, app_b, "ns")
+    repo = NamespaceRepo()
+
+    async with app_db.unit_of_work(RlsContext(namespace_id=ns_b)) as s:
+        # A's client app id with B's namespace visible to RLS: only the explicit filter hides it
+        assert await repo.get_by_external_key(s, app_a, "ns") is None
+        assert await repo.get_by_id(s, app_a, ns_b) is None
+        assert (
+            await repo.set_status(s, app_a, ns_b, status=NamespaceStatus.FROZEN, frozen_at=None)
+            is None
+        )
+        # sanity: the same row resolves for its own client app
+        mine = await repo.get_by_external_key(s, app_b, "ns")
+        assert mine is not None
+        assert mine.id == ns_b
+        assert mine.status is NamespaceStatus.ACTIVE
+    assert ns_a != ns_b

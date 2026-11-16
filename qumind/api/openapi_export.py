@@ -17,6 +17,12 @@ from pydantic import SecretStr
 from qumind.api.app import create_app
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.config import Env, Settings
+from qumind.core.documents.schemas import (
+    CollectionRead,
+    CollectionUpsert,
+    DocumentUpsert,
+    DocumentUpsertResult,
+)
 from qumind.core.tenancy.schemas import NamespaceRead
 
 SNAPSHOT_PATH = Path(__file__).resolve().parents[2] / "docs" / "openapi" / "v1.json"
@@ -38,6 +44,35 @@ class _Unused:
     async def unfreeze(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead:
         raise NotImplementedError
 
+    async def put_collection(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        data: CollectionUpsert,
+    ) -> CollectionRead:
+        raise NotImplementedError
+
+    async def delete_collection(
+        self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str
+    ) -> None:
+        raise NotImplementedError
+
+    async def put_document(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        collection_key: str,
+        document_key: str,
+        data: DocumentUpsert,
+    ) -> DocumentUpsertResult:
+        raise NotImplementedError
+
+    async def delete_document(
+        self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str, document_key: str
+    ) -> None:
+        raise NotImplementedError
+
 
 def build_openapi() -> dict[str, Any]:
     """The spec of the real app, built without any environment, database, or network."""
@@ -50,7 +85,9 @@ def build_openapi() -> dict[str, Any]:
         api_key_pepper=_PLACEHOLDER,
         secret_encryption_key=_PLACEHOLDER,
     )
-    app = create_app(settings, auth=_Unused(), readiness=[], namespaces=_Unused())
+    app = create_app(
+        settings, auth=_Unused(), readiness=[], namespaces=_Unused(), documents=_Unused()
+    )
     spec: dict[str, Any] = json.loads(json.dumps(app.openapi()))
     return spec
 

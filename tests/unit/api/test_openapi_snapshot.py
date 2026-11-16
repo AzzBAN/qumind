@@ -30,8 +30,8 @@ def test_every_v1_operation_documents_summary_description_and_error_envelope() -
         assert len(op.get("description", "")) > 80, where
         assert "401" in op["responses"], where
         for code, response in op["responses"].items():
-            if code == "200":
-                continue
+            if code.startswith("2"):
+                continue  # success responses; 204 has no body
             ref = response["content"]["application/json"]["schema"]["$ref"]
             assert ref.endswith("/ErrorEnvelope"), f"{where} {code}"
 
