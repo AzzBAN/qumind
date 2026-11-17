@@ -2,9 +2,9 @@
 
 from typing import ClassVar
 
-from qumind.core.errors import QumindError
+from qumind.core.errors import InvalidInputError, QumindError
 
-__all__ = ["ScopeTooLarge"]
+__all__ = ["NoUsableTopics", "ScopeTooLarge"]
 
 
 class ScopeTooLarge(QumindError):  # noqa: N818  # name mirrors its stable code
@@ -18,3 +18,10 @@ class ScopeTooLarge(QumindError):  # noqa: N818  # name mirrors its stable code
 
     def __init__(self, *, total_tokens: int, budget_tokens: int) -> None:
         super().__init__(data={"total_tokens": total_tokens, "budget_tokens": budget_tokens})
+
+
+class NoUsableTopics(InvalidInputError):  # noqa: N818  # name mirrors its stable code
+    """Every requested topic is unknown, outside the allow-list, or orphaned (A12)."""
+
+    code: ClassVar[str] = "invalid_job_input"
+    default_message: ClassVar[str] = "None of the requested topics can be used"
