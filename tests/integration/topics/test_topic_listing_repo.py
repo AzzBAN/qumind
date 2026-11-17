@@ -10,7 +10,6 @@ from qumind.core.db.session import Database
 from qumind.core.documents.models import DocumentStatus
 from qumind.core.documents.repo import DocumentRepo
 from qumind.core.topics.listing import InvalidCursor, TopicLister, TopicListRepo
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
 from tests.integration.topics.rig import (
     DIGESTION,
@@ -23,6 +22,7 @@ from tests.integration.topics.rig import (
     merge,
     topics,
 )
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

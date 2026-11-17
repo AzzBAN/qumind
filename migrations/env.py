@@ -24,7 +24,11 @@ def _database_url() -> str:
     override = config.attributes.get("database_url")
     if isinstance(override, str):
         return override
-    return Settings().admin_database_url.get_secret_value()
+    admin_url = Settings().admin_database_url
+    if admin_url is None:
+        msg = "QUMIND_ADMIN_DATABASE_URL is required to run migrations but is not set"
+        raise RuntimeError(msg)
+    return admin_url.get_secret_value()
 
 
 def _run_migrations(connection: Connection) -> None:

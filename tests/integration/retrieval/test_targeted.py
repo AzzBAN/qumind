@@ -17,7 +17,6 @@ from qumind.core.retrieval.targeted import TargetedRetriever
 from qumind.core.retrieval.targeted_repo import TargetedRepo, nearest_statement
 from qumind.core.topics.repo import TopicRepo
 from qumind.core.topics.service import TopicService
-from tests.integration.conftest import DbUrls
 from tests.integration.retrieval.rig import (
     EMBEDDER,
     MODEL,
@@ -28,6 +27,7 @@ from tests.integration.retrieval.rig import (
     scope_of,
 )
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

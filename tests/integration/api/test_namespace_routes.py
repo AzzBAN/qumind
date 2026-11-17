@@ -5,9 +5,10 @@ import uuid
 import httpx
 import pytest
 
+from qumind.core.jobs.queue import InMemoryTaskQueue
 from tests.integration.api.conftest import SeedApp
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine, seed_namespace, set_namespace_status
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 
@@ -122,3 +123,67 @@ async def test_namespace_key_over_255_chars_is_422(
 
     assert response.status_code == 422
     assert response.json()["code"] == "validation_error"
+
+
+async def test_delete_namespace_returns_202_then_404_and_blocks_put_with_409(
+    api: httpx.AsyncClient, seed_app: SeedApp, queue: InMemoryTaskQueue
+) -> None:
+    app = await seed_app("a")
+    await api.put("/v1/namespaces/doomed", headers=app.headers)
+
+    deleted = await api.delete("/v1/namespaces/doomed", headers=app.headers)
+    repeated = await api.delete("/v1/namespaces/doomed", headers=app.headers)
+    frozen = await api.post("/v1/namespaces/doomed/freeze", headers=app.headers)
+    recreated = await api.put("/v1/namespaces/doomed", headers=app.headers)
+
+    assert (deleted.status_code, deleted.content) == (202, b"")
+    assert (repeated.status_code, repeated.json()["code"]) == (404, "namespace_not_found")
+    assert (frozen.status_code, frozen.json()["code"]) == (404, "namespace_not_found")
+    assert (recreated.status_code, recreated.json()["code"]) == (409, "namespace_purging")
+    assert [task.name for task in queue.pending] == ["purge_namespace"]
+
+
+async def test_put_during_purge_returns_409_namespace_purging(
+    api: httpx.AsyncClient, seed_app: SeedApp, migrated_db: DbUrls
+) -> None:
+    app = await seed_app("a")
+    async with owner_engine(migrated_db) as eng:
+        ns = await seed_namespace(eng, app.client_app_id, "busy")
+        await set_namespace_status(eng, app.client_app_id, ns, "purging")
+
+    response = await api.put("/v1/namespaces/busy", headers=app.headers)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "namespace_purging"
+
+
+async def test_delete_namespace_is_allowed_when_frozen(
+    api: httpx.AsyncClient, seed_app: SeedApp
+) -> None:
+    app = await seed_app("a")
+    await api.put("/v1/namespaces/cold", headers=app.headers)
+    await api.post("/v1/namespaces/cold/freeze", headers=app.headers)
+
+    response = await api.delete("/v1/namespaces/cold", headers=app.headers)
+
+    assert response.status_code == 202
+
+
+async def test_delete_of_another_client_apps_namespace_is_404_and_changes_nothing(
+    api: httpx.AsyncClient, seed_app: SeedApp, queue: InMemoryTaskQueue
+) -> None:
+    app_a = await seed_app("a")
+    app_b = await seed_app("b")
+    await api.put("/v1/namespaces/private", headers=app_b.headers)
+
+    response = await api.delete("/v1/namespaces/private", headers=app_a.headers)
+
+    assert (response.status_code, response.json()["code"]) == (404, "namespace_not_found")
+    assert (await api.put("/v1/namespaces/private", headers=app_b.headers)).status_code == 200
+    assert queue.pending == ()
+
+
+async def test_delete_namespace_requires_valid_api_key(api: httpx.AsyncClient) -> None:
+    response = await api.delete("/v1/namespaces/x", headers={"Authorization": "Bearer nope"})
+
+    assert response.status_code == 401

@@ -2,7 +2,8 @@
 
 import datetime as dt
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from typing import Any
 
 import httpx
 import pytest
@@ -25,10 +26,18 @@ from qumind.core.documents.schemas import (
 )
 from qumind.core.documents.status_repo import FailedDocument
 from qumind.core.ingestion.reads import CollectionStatusRead
-from qumind.core.tenancy.errors import NamespaceNotFound
+from qumind.core.jobs.errors import IdempotencyKeyConflict, JobNotFound, UnknownPipeline
+from qumind.core.jobs.models import JobStatus
+from qumind.core.jobs.operations import JobDetail
+from qumind.core.jobs.registry import PipelineRegistry
+from qumind.core.jobs.schemas import JobRead, SubmitResult
+from qumind.core.metering.schemas import AttemptUsageSummary, JobUsageSummary, RoleUsageSummary
+from qumind.core.tenancy.errors import NamespaceFrozen, NamespaceNotFound
 from qumind.core.tenancy.models import NamespaceStatus
 from qumind.core.tenancy.schemas import NamespaceRead
 from qumind.core.topics.listing import DEFAULT_PAGE_SIZE, InvalidCursor, TopicPage, TopicSummary
+from qumind.core.usage_types import AttemptOutcome
+from tests.fakes.echo_pipeline import ECHO_PIPELINE
 
 VALID_KEY = "qmk_valid"
 CLIENT_APP_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")
@@ -85,6 +94,12 @@ class FakeNamespaces:
         )
         self.rows[external_key] = row
         return row
+
+    async def purge(self, client_app_id: uuid.UUID, external_key: str) -> None:
+        self.calls.append(("purge", client_app_id, external_key))
+        if external_key not in self.rows:
+            raise NamespaceNotFound
+        del self.rows[external_key]  # a purging namespace looks missing to the client
 
 
 class FakeDocuments:
@@ -209,7 +224,6 @@ def make_settings(env: Env = Env.TEST, max_body: int = 1024) -> Settings:
         _env_file=None,  # type: ignore[call-arg]  # pydantic-settings init kwarg
         env=env,
         database_url=SecretStr("postgresql+asyncpg://app:x@localhost/q"),
-        admin_database_url=SecretStr("postgresql+asyncpg://admin:x@localhost/q"),
         redis_url=SecretStr("redis://localhost:6379/0"),
         api_key_pepper=SecretStr("p"),
         secret_encryption_key=SecretStr("k"),
@@ -264,6 +278,101 @@ class FakeReads:
         return TopicPage(items=items, next_cursor=str(start + limit) if more else None)
 
 
+T0 = dt.datetime(2026, 11, 17, 9, 0, tzinfo=dt.UTC)
+
+
+class FakeJobs:
+    """In-memory job operations: one job per ``(namespace, idempotency_key)``."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
+        self.jobs: dict[tuple[str, str], tuple[JobRead, str]] = {}
+        self.frozen: set[str] = set()
+        self.stored_errors: dict[uuid.UUID, dict[str, Any]] = {}
+        self.unknown_pipelines: set[str] = set()
+        self.missing_namespaces: set[str] = set()
+        self.known: dict[uuid.UUID, tuple[str, JobRead]] = {}
+
+    def _job(self, pipeline: str, key: str, job_input: Mapping[str, Any]) -> JobRead:
+        return JobRead(
+            id=uuid.uuid4(),
+            namespace_id=uuid.uuid4(),
+            pipeline=pipeline,
+            idempotency_key=key,
+            status=JobStatus.QUEUED,
+            input=dict(job_input),
+            attempts=0,
+            created_at=T0,
+            updated_at=T0,
+        )
+
+    async def submit(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        *,
+        pipeline: str,
+        idempotency_key: str,
+        job_input: Mapping[str, Any],
+    ) -> SubmitResult:
+        self.calls.append(("submit", (namespace_key, pipeline, idempotency_key, dict(job_input))))
+        if namespace_key in self.missing_namespaces:
+            raise NamespaceNotFound
+        if namespace_key in self.frozen:
+            raise NamespaceFrozen
+        if pipeline in self.unknown_pipelines:
+            raise UnknownPipeline
+        existing = self.jobs.get((namespace_key, idempotency_key))
+        if existing is not None:
+            job, body = existing
+            if body != repr((pipeline, sorted(job_input.items()))):
+                raise IdempotencyKeyConflict
+            return SubmitResult(job, is_duplicate=True)
+        job = self._job(pipeline, idempotency_key, job_input)
+        self.jobs[(namespace_key, idempotency_key)] = (
+            job,
+            repr((pipeline, sorted(job_input.items()))),
+        )
+        self.known[job.id] = (namespace_key, job)
+        return SubmitResult(job, is_duplicate=False)
+
+    async def get(
+        self, client_app_id: uuid.UUID, namespace_key: str, job_id: uuid.UUID
+    ) -> JobDetail:
+        self.calls.append(("get", (namespace_key, job_id)))
+        if namespace_key in self.missing_namespaces:
+            raise NamespaceNotFound
+        found = self.known.get(job_id)
+        if found is None or found[0] != namespace_key:
+            raise JobNotFound
+        usage = JobUsageSummary(
+            job_id=job_id,
+            by_role=(
+                RoleUsageSummary(
+                    role="generator",
+                    currency="USD",
+                    attempts=2,
+                    input_tokens=100,
+                    output_tokens=40,
+                    estimated_input_tokens=7,
+                    duration_ms=900,
+                    cost_micros=1234,
+                    outcome_counts={AttemptOutcome.SUCCEEDED: 1, AttemptOutcome.TIMEOUT: 1},
+                ),
+            ),
+            by_attempt=(
+                AttemptUsageSummary(1, 1, 0, 0, 7, 400, {"USD": 0}),
+                AttemptUsageSummary(2, 1, 100, 40, 0, 500, {"USD": 1234}),
+            ),
+        )
+        job = found[1]
+        if job.id in self.stored_errors:
+            job = job.model_copy(
+                update={"status": JobStatus.FAILED, "error": self.stored_errors[job.id]}
+            )
+        return JobDetail(job=job, usage=usage)
+
+
 type ClientFactory = Callable[..., httpx.AsyncClient]
 
 
@@ -277,7 +386,11 @@ async def make_client() -> AsyncIterator[ClientFactory]:
         max_body: int = 1024,
         checks: Sequence[ReadinessCheck] = (),
         raise_app_exceptions: bool = False,
+        registry: PipelineRegistry | None = None,
     ) -> httpx.AsyncClient:
+        if registry is None:
+            registry = PipelineRegistry()
+            registry.register(ECHO_PIPELINE)
         app = create_app(
             make_settings(env, max_body),
             auth=FakeAuth(),
@@ -285,6 +398,8 @@ async def make_client() -> AsyncIterator[ClientFactory]:
             namespaces=FakeNamespaces(),
             documents=FakeDocuments(),
             reads=FakeReads(),
+            jobs=FakeJobs(),
+            pipelines=registry,
         )
         factory.app = app  # type: ignore[attr-defined]  # test convenience
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions)

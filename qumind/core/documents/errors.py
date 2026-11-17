@@ -1,6 +1,6 @@
 """Document domain errors. HTTP mapping lives in ``api/errors.py`` only."""
 
-from qumind.core.errors import InvalidInputError, NotFoundError, PayloadTooLargeError
+from qumind.core.errors import InvalidInputError, NotFoundError, PayloadTooLargeError, QumindError
 
 
 class CollectionNotFound(NotFoundError):  # noqa: N818  # mirrors NamespaceNotFound naming
@@ -54,3 +54,14 @@ class InvalidFetchUrl(InvalidInputError):  # noqa: N818
 
     code = "invalid_fetch_url"
     default_message = "The URL is not valid"
+
+
+class FileStoreWriteFailed(QumindError):  # noqa: N818  # name mirrors its stable code
+    """The object store refused a write while a fetched source was being stored.
+
+    Raised by ``ContentSources`` for the store write only (never for database I/O), so a
+    caller can retry it. Carries no path or exception text.
+    """
+
+    code = "file_store_write_failed"
+    default_message = "The file could not be stored"

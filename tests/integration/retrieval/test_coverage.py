@@ -13,7 +13,6 @@ from qumind.core.retrieval.coverage import CoverageRetriever
 from qumind.core.retrieval.coverage_repo import CoverageRepo
 from qumind.core.retrieval.planner import plan_scope_retrieval
 from qumind.core.retrieval.schemas import RetrievalScope, RetrievedContext
-from tests.integration.conftest import DbUrls
 from tests.integration.retrieval.rig import (
     OTHER_MODEL,
     Doc,
@@ -25,6 +24,7 @@ from tests.integration.retrieval.rig import (
 )
 from tests.integration.retrieval.topic_rig import alias, make_topic
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

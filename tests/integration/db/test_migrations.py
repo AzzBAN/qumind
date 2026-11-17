@@ -13,7 +13,7 @@ from qumind.core.db.engine import create_engine
 from qumind.core.db.models_registry import import_all_models
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
-from tests.integration.conftest import DbUrls, downgrade_base, upgrade_head
+from tests.support.postgres import DbUrls, downgrade_base, upgrade_head
 
 pytestmark = pytest.mark.integration
 

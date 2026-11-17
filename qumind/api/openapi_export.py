@@ -8,7 +8,8 @@ import argparse
 import json
 import sys
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +25,13 @@ from qumind.core.documents.schemas import (
     DocumentUpsertResult,
 )
 from qumind.core.ingestion.reads import CollectionStatusRead
+from qumind.core.jobs.operations import JobDetail
+from qumind.core.jobs.registry import ENTRY_POINT_GROUP, PipelineRegistry
+from qumind.core.jobs.schemas import SubmitResult
 from qumind.core.tenancy.schemas import NamespaceRead
 from qumind.core.topics.listing import DEFAULT_PAGE_SIZE, TopicPage
 
+DISTRIBUTION = "qumind-ai"
 SNAPSHOT_PATH = Path(__file__).resolve().parents[2] / "docs" / "openapi" / "v1.json"
 _PLACEHOLDER = SecretStr("openapi-export-placeholder")
 
@@ -44,6 +49,9 @@ class _Unused:
         raise NotImplementedError
 
     async def unfreeze(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead:
+        raise NotImplementedError
+
+    async def purge(self, client_app_id: uuid.UUID, external_key: str) -> None:
         raise NotImplementedError
 
     async def put_collection(
@@ -113,14 +121,43 @@ class _Unused:
     ) -> TopicPage:
         raise NotImplementedError
 
+    async def submit(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        *,
+        pipeline: str,
+        idempotency_key: str,
+        job_input: Mapping[str, Any],
+    ) -> SubmitResult:
+        raise NotImplementedError
 
-def build_openapi() -> dict[str, Any]:
-    """The spec of the real app, built without any environment, database, or network."""
+    async def get(
+        self, client_app_id: uuid.UUID, namespace_key: str, job_id: uuid.UUID
+    ) -> JobDetail:
+        raise NotImplementedError
+
+
+def _own_pipelines() -> PipelineRegistry:
+    """Pipelines shipped by this distribution only, so the snapshot never depends on whatever
+    else is installed in the environment."""
+    own = [
+        point
+        for point in entry_points(group=ENTRY_POINT_GROUP)
+        if point.dist is not None and point.dist.name == DISTRIBUTION
+    ]
+    return PipelineRegistry.from_entry_points(own)
+
+
+def build_openapi(pipelines: PipelineRegistry | None = None) -> dict[str, Any]:
+    """The spec of the real app, built without any environment, database, or network.
+
+    ``pipelines`` defaults to the ``qumind-ai`` distribution's own entry points.
+    """
     settings = Settings(
         _env_file=None,  # type: ignore[call-arg]  # pydantic-settings init kwarg
         env=Env.TEST,
         database_url=_PLACEHOLDER,
-        admin_database_url=_PLACEHOLDER,
         redis_url=_PLACEHOLDER,
         api_key_pepper=_PLACEHOLDER,
         secret_encryption_key=_PLACEHOLDER,
@@ -132,6 +169,8 @@ def build_openapi() -> dict[str, Any]:
         namespaces=_Unused(),
         documents=_Unused(),
         reads=_Unused(),
+        jobs=_Unused(),
+        pipelines=pipelines if pipelines is not None else _own_pipelines(),
     )
     spec: dict[str, Any] = json.loads(json.dumps(app.openapi()))
     return spec

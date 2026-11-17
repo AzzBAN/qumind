@@ -9,8 +9,8 @@ from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
 from qumind.core.documents.repo import ChunkRepo
 from qumind.core.documents.schemas import NewChunk
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

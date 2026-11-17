@@ -3,13 +3,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from qumind.core.db.session import Database
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import (
     owner_engine,
     seed_api_key,
     seed_client_app,
     seed_namespace,
 )
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

@@ -1,9 +1,9 @@
-"""``/v1/namespaces``: idempotent upsert, freeze, unfreeze. DELETE (purge) lands with P1-44."""
+"""``/v1/namespaces``: idempotent upsert, freeze, unfreeze, and delete (asynchronous purge)."""
 
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from qumind.api.deps import NamespaceOperations, get_namespaces, require_client_app
@@ -153,3 +153,40 @@ async def unfreeze_namespace(
     operations: Annotated[NamespaceOperations, Depends(get_namespaces)],
 ) -> NamespaceResponse:
     return _respond(await operations.unfreeze(client_app.id, namespace))
+
+
+@router.delete(
+    "/{namespace}",
+    summary="Delete a namespace",
+    description=(
+        "Starts the permanent deletion of the namespace: every collection, document, file, "
+        "chunk, topic, job, webhook delivery and usage record it owns is removed, and so are "
+        "its stored files. The deletion runs asynchronously and cannot be undone. The "
+        "response carries no body and no status to poll: the namespace is treated as gone "
+        "from this call on.\n\n"
+        f"**Auth.** {_AUTH_NOTE}\n\n"
+        f"**Namespace rules.** {_ISOLATION_NOTE} Frozen namespaces can be deleted. Once the "
+        "call returns, the namespace is `404` to every route, and new work for it is "
+        "rejected; `PUT` on the same key answers `409 namespace_purging` until the deletion "
+        "has finished, after which the key can be created again.\n\n"
+        "**Side effects.** Queued jobs are cancelled and running jobs stop at their next "
+        "step; no webhook is sent for them, and pending webhook deliveries are dropped.\n\n"
+        "**Errors.** `404 namespace_not_found`, which a repeated delete also gets."
+    ),
+    status_code=status.HTTP_202_ACCEPTED,
+    response_class=Response,
+    responses={
+        401: _UNAUTHORIZED,
+        404: _NOT_FOUND,
+        413: _TOO_LARGE,
+        422: _INVALID,
+        500: _INTERNAL,
+    },
+)
+async def delete_namespace(
+    namespace: ExternalKey,
+    client_app: Annotated[ClientApp, Depends(require_client_app)],
+    operations: Annotated[NamespaceOperations, Depends(get_namespaces)],
+) -> Response:
+    await operations.purge(client_app.id, namespace)
+    return Response(status_code=status.HTTP_202_ACCEPTED)

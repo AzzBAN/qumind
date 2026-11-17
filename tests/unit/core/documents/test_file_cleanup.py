@@ -6,13 +6,13 @@ from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from qumind.core.documents.models import StorageDeletion
-from qumind.core.documents.service import (
+from qumind.core.documents.cleanup import (
     CLEANUP_RETRY_BASE_S,
     CLEANUP_RETRY_MAX_S,
     CleanupOutcome,
-    DocumentService,
 )
+from qumind.core.documents.deletion import DocumentDeletion
+from qumind.core.documents.models import StorageDeletion
 from tests.unit.core.documents.fake_stores import FakeDeletions, FakeFileStore, FakeTopicDetacher
 
 NS = uuid.uuid4()
@@ -35,10 +35,8 @@ class Env:
     def __init__(self, store: FakeFileStore | None = None) -> None:
         self.store = store or FakeFileStore()
         self.deletions = FakeDeletions()
-        self.service = DocumentService(
+        self.service = DocumentDeletion(
             topics=FakeTopicDetacher(),
-            max_document_bytes=10,
-            max_file_bytes=10,
             file_store=self.store,
             deletions=self.deletions,
             clock=lambda: NOW,
@@ -117,10 +115,8 @@ async def test_file_cleanup_retry_succeeds_after_a_failure() -> None:
     env = Env(FailingStore(OSError("x")))
     row = await env.outbox()
     await env.run(row)
-    env.service = DocumentService(
+    env.service = DocumentDeletion(
         topics=FakeTopicDetacher(),
-        max_document_bytes=10,
-        max_file_bytes=10,
         file_store=FakeFileStore(),
         deletions=env.deletions,
         clock=lambda: NOW,

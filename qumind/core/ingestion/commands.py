@@ -18,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
+from qumind.core.documents.cleanup import CleanupOutcome
+from qumind.core.documents.deletion import DocumentDeletion
 from qumind.core.documents.schemas import (
     CollectionRead,
     CollectionUpsert,
@@ -27,8 +29,12 @@ from qumind.core.documents.schemas import (
     IndexFollowUp,
     StorageDeletionRead,
 )
-from qumind.core.documents.service import CleanupOutcome, DocumentService
-from qumind.core.documents.tasks import DELETE_STORED_FILES_TASK, delete_files_task_args
+from qumind.core.documents.service import DocumentService
+from qumind.core.documents.tasks import (
+    DELETE_STORED_FILES_TASK,
+    delete_files_job_id,
+    delete_files_task_args,
+)
 from qumind.core.ingestion.parsers import resolve_media_type
 from qumind.core.ingestion.scope import namespace_scope
 from qumind.core.ingestion.tasks import (
@@ -50,10 +56,13 @@ class DocumentCommands:
         database: Database,
         service: DocumentService,
         queue: TaskEnqueuer,
+        *,
+        deletion: DocumentDeletion,
         namespaces: NamespaceService | None = None,
     ) -> None:
         self._database = database
         self._service = service
+        self._deletion = deletion
         self._queue = queue
         self._namespaces = namespaces or NamespaceService()
 
@@ -78,7 +87,7 @@ class DocumentCommands:
         self, client_app_id: uuid.UUID, namespace_key: str, collection_key: str
     ) -> None:
         async with self._scope(client_app_id, namespace_key) as (session, namespace_id):
-            deletion = await self._service.delete_collection(
+            deletion = await self._deletion.delete_collection(
                 session, client_app_id, namespace_id, collection_key
             )
         await self._enqueue_cleanup(deletion)
@@ -155,7 +164,7 @@ class DocumentCommands:
         document_key: str,
     ) -> None:
         async with self._scope(client_app_id, namespace_key) as (session, namespace_id):
-            deletion = await self._service.delete_document(
+            deletion = await self._deletion.delete_document(
                 session, client_app_id, namespace_id, collection_key, document_key
             )
         await self._enqueue_cleanup(deletion)
@@ -169,7 +178,7 @@ class DocumentCommands:
         is recorded on the outbox row and committed here, so the sweeper retries it later.
         """
         async with self._database.unit_of_work(RlsContext(namespace_id=namespace_id)) as session:
-            return await self._service.delete_stored_files(
+            return await self._deletion.delete_stored_files(
                 session, namespace_id, storage_deletion_id
             )
 
@@ -199,4 +208,5 @@ class DocumentCommands:
             self._queue,
             DELETE_STORED_FILES_TASK,
             delete_files_task_args(deletion.namespace_id, deletion.id),
+            job_id=delete_files_job_id(deletion.id),
         )

@@ -17,8 +17,8 @@ from qumind.core.auth.secrets import decrypt_secret
 from qumind.core.auth.service import AuthService
 from qumind.core.db.engine import create_engine
 from qumind.core.db.session import Database
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

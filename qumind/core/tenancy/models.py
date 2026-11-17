@@ -22,6 +22,8 @@ class Namespace(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "namespace"
     __table_args__ = (
         UniqueConstraint("client_app_id", "external_key", name="uq_namespace_client_app_external"),
+        # Migration 0008: target of job's composite (client_app_id, namespace_id) FK.
+        UniqueConstraint("client_app_id", "id", name="uq_namespace_client_app_id_id"),
         CheckConstraint("status IN ('active', 'frozen', 'purging')", name="status_valid"),
     )
 

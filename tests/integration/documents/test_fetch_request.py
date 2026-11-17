@@ -14,7 +14,6 @@ from qumind.core.documents.schemas import (
 )
 from qumind.core.ingestion.tasks import FETCH_FILE_TASK, fetch_job_id
 from qumind.core.tenancy.models import NamespaceStatus
-from tests.integration.conftest import DbUrls
 from tests.integration.documents.fetch_rig import (
     COLLECTION,
     DOC,
@@ -24,6 +23,7 @@ from tests.integration.documents.fetch_rig import (
     FetchRig,
 )
 from tests.integration.seeding import owner_engine, set_namespace_status
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

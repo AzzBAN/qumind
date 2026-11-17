@@ -4,16 +4,18 @@
 context a real writer would carry. Reusable by later tasks (add a ``seed_*`` per table).
 """
 
+import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from typing import Any
 
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from qumind.core.db.engine import create_engine
-from tests.integration.conftest import DbUrls
+from tests.support.postgres import DbUrls
 
 
 @asynccontextmanager
@@ -76,3 +78,37 @@ async def set_namespace_status(
         await conn.execute(
             text("UPDATE namespace SET status = :s WHERE id = :i"), {"s": status, "i": namespace_id}
         )
+
+
+async def seed_job(
+    engine: AsyncEngine,
+    client_app_id: uuid.UUID,
+    namespace_id: uuid.UUID,
+    *,
+    idempotency_key: str | None = None,
+    status: str = "queued",
+    pipeline: str = "echo",
+    job_input: Mapping[str, Any] | None = None,
+) -> uuid.UUID:
+    """Insert a ``job`` row as the owner under the namespace context (FORCE RLS)."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.namespace_id', :n, true)"), {"n": str(namespace_id)}
+        )
+        return (
+            await conn.execute(
+                text(
+                    "INSERT INTO job (namespace_id, client_app_id, pipeline, idempotency_key, "
+                    "request_fingerprint, status, input) "
+                    "VALUES (:n, :c, :p, :k, 'fp', :s, CAST(:i AS jsonb)) RETURNING id"
+                ),
+                {
+                    "n": namespace_id,
+                    "c": client_app_id,
+                    "p": pipeline,
+                    "k": idempotency_key or str(uuid.uuid4()),
+                    "s": status,
+                    "i": json.dumps(dict(job_input or {})),
+                },
+            )
+        ).scalar_one()

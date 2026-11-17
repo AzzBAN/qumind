@@ -35,6 +35,25 @@ class RetrievalRepo:
         )
         return int((await session.execute(stmt)).scalar_one())
 
+    async def has_indexed_documents(
+        self, session: AsyncSession, namespace_id: uuid.UUID, collection_ids: tuple[uuid.UUID, ...]
+    ) -> bool:
+        """Whether any document in ``collection_ids`` of ``namespace_id`` has been indexed.
+
+        Readiness only: whether the document's served chunks match a scope's model or path is
+        a retrieval result, not readiness.
+        """
+        stmt = select(
+            select(Document.id)
+            .where(
+                Document.namespace_id == namespace_id,
+                Document.collection_id.in_(collection_ids),
+                Document.indexed_content_hash.is_not(None),
+            )
+            .exists()
+        )
+        return bool((await session.execute(stmt)).scalar_one())
+
     async def served_totals(self, session: AsyncSession, scope: RetrievalScope) -> ServedTotals:
         """Chunk and token totals of everything ``scope`` serves, without loading any text."""
         stmt = (

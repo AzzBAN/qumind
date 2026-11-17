@@ -6,6 +6,8 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from qumind.core.config import FetchSettings
+from qumind.core.documents.deletion import DocumentDeletion
 from qumind.core.documents.errors import (
     CollectionNotFound,
     DocumentNotFound,
@@ -32,6 +34,7 @@ from qumind.core.documents.schemas import (
 from qumind.core.documents.service import DocumentService
 from qumind.core.documents.storage import storage_prefix
 from qumind.core.errors import PayloadTooLargeError
+from qumind.core.net import AddressPolicy
 from tests.unit.core.documents.fake_stores import (
     FakeCollections,
     FakeDeletions,
@@ -66,8 +69,15 @@ class Harness:
             documents=self.documents,
             files=self.files,
             file_store=self.store,
-            deletions=self.deletions,
+            fetch_policy=AddressPolicy.from_settings(FetchSettings()),
+            fence=self._fence,
+        )
+        self.deletion = DocumentDeletion(
+            file_store=self.store,
             topics=self.topics,
+            collections=self.collections,
+            documents=self.documents,
+            deletions=self.deletions,
             fence=self._fence,
         )
 
@@ -290,8 +300,8 @@ async def test_document_in_missing_collection_is_not_found(h: Harness) -> None:
 
 async def test_writes_take_the_write_fence_first(h: Harness) -> None:
     await h.put("hello")
-    await h.service.delete_document(SESSION, APP, NS, "c", "d")
-    await h.service.delete_collection(SESSION, APP, NS, "c")
+    await h.deletion.delete_document(SESSION, APP, NS, "c", "d")
+    await h.deletion.delete_collection(SESSION, APP, NS, "c")
 
     assert h.fenced == [NS] * 4  # upsert collection, upsert document, 2 deletes
 
@@ -310,7 +320,7 @@ async def test_delete_collection_hard_deletes_documents(h: Harness) -> None:
     await h.put("hello")
     collection_id = next(iter(h.collections.rows))
 
-    deletion = await h.service.delete_collection(SESSION, APP, NS, "c")
+    deletion = await h.deletion.delete_collection(SESSION, APP, NS, "c")
 
     assert h.collections.rows == {}
     assert deletion.storage_prefix == storage_prefix(APP, NS, collection_id)
@@ -323,7 +333,7 @@ async def test_delete_document_writes_one_storage_deletion_for_document_prefix(
     await h.put("hello")
     doc = h.only_doc()
 
-    deletion = await h.service.delete_document(SESSION, APP, NS, "c", "d")
+    deletion = await h.deletion.delete_document(SESSION, APP, NS, "c", "d")
 
     assert h.documents.rows == {}
     assert deletion.storage_prefix == storage_prefix(APP, NS, doc.collection_id, doc.id)
@@ -337,7 +347,7 @@ async def test_delete_document_detaches_topics_after_document_lock_before_delete
     doc = h.only_doc()
     h.events.clear()
 
-    await h.service.delete_document(SESSION, APP, NS, "c", "d")
+    await h.deletion.delete_document(SESSION, APP, NS, "c", "d")
 
     assert h.topics.calls == [(doc.collection_id, doc.id)]
     assert h.events == ["fence", "document_lock", "detach_topics"]
@@ -347,7 +357,7 @@ async def test_delete_missing_document_detaches_nothing(h: Harness) -> None:
     await h.put("hello")
 
     with pytest.raises(DocumentNotFound):
-        await h.service.delete_document(SESSION, APP, NS, "c", "missing")
+        await h.deletion.delete_document(SESSION, APP, NS, "c", "missing")
 
     assert h.topics.calls == []
 
@@ -356,7 +366,7 @@ async def test_delete_missing_document_writes_no_outbox_row(h: Harness) -> None:
     await h.put("hello")
 
     with pytest.raises(DocumentNotFound):
-        await h.service.delete_document(SESSION, APP, NS, "c", "missing")
+        await h.deletion.delete_document(SESSION, APP, NS, "c", "missing")
 
     assert h.deletions.rows == []
 

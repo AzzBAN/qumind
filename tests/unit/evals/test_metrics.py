@@ -1,8 +1,16 @@
-"""Generic eval statistics: word normalization, shingles, Jaccard, percentiles, rates."""
+"""Generic eval statistics: words, shingles, Jaccard, percentiles, rates, evenness, phrases."""
 
 import pytest
 
-from evals.metrics import jaccard, normalized_words, percentile, rate, shingles
+from evals.metrics import (
+    contains_phrase,
+    jaccard,
+    normalized_entropy,
+    normalized_words,
+    percentile,
+    rate,
+    shingles,
+)
 
 
 def test_normalized_words_casefolds_and_drops_punctuation() -> None:
@@ -61,3 +69,46 @@ def test_percentile_of_empty_values_raises() -> None:
 def test_rate_uses_empty_value_when_denominator_is_zero() -> None:
     assert rate(0, 0, empty=1.0) == 1.0
     assert rate(1, 4, empty=1.0) == 0.25
+
+
+@pytest.mark.parametrize(
+    ("weights", "expected"),
+    [
+        ((1, 1, 1, 1), 1.0),
+        ((5, 0, 0, 0), 0.0),
+        ((1, 1, 0, 0), 0.5),
+        ((2, 1, 1), 0.9464),
+        ((300, 300), 1.0),
+        ((7,), 1.0),
+        ((0, 0, 0), 0.0),
+    ],
+)
+def test_metrics_coverage_evenness_known_values(
+    weights: tuple[float, ...], expected: float
+) -> None:
+    assert normalized_entropy(weights) == pytest.approx(expected, abs=1e-4)
+
+
+def test_normalized_entropy_rejects_negative_weights() -> None:
+    with pytest.raises(ValueError, match="negative"):
+        normalized_entropy((1, -1))
+
+
+@pytest.mark.parametrize(
+    ("text", "phrase", "expected"),
+    [
+        ("Lava flows, slowly; downhill.", "flows slowly", True),
+        ("lahar dapat datang", "Lahar dapat", True),
+        ("the river valleys as a lahar", "valleys a lahar", False),
+        ("short", "much longer phrase", False),
+    ],
+)
+def test_contains_phrase_matches_contiguous_normalized_words(
+    text: str, phrase: str, expected: bool
+) -> None:
+    assert contains_phrase(normalized_words(text), normalized_words(phrase)) is expected
+
+
+def test_contains_phrase_rejects_an_empty_phrase() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        contains_phrase(("a",), ())

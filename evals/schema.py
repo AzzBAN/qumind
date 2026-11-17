@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SCHEMA_VERSION: Literal[1] = 1
 
-type ModelsMode = Literal["fake"]
+type ModelsMode = Literal["fake", "local"]
+MODELS_MODES: tuple[ModelsMode, ...] = ("fake", "local")
 
 
 class Direction(StrEnum):

@@ -34,4 +34,4 @@ class ApiKeyNotFound(QumindError):  # noqa: N818
 
 class InvalidWebhookUrl(QumindError):  # noqa: N818
     code = "invalid_webhook_url"
-    default_message = "The webhook URL must be an absolute http or https URL"
+    default_message = "The webhook URL must be a public HTTPS URL on an allowed port"

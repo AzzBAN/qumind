@@ -27,8 +27,8 @@ from qumind.core.llm.gateway import ModelGateway
 from qumind.core.usage_types import ModelCallUsage
 from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.model_server import DEFAULT_BASE_URL, DEFAULT_ROLE_MODELS, FakeModelServer
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

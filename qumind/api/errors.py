@@ -1,5 +1,6 @@
 """Error envelope and the only place domain exceptions are mapped to HTTP."""
 
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -11,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from qumind.api.ratelimit import RateLimited
 from qumind.core.auth.errors import InvalidApiKey
 from qumind.core.config import Env, Settings
 from qumind.core.errors import (
@@ -21,15 +23,21 @@ from qumind.core.errors import (
     QumindError,
 )
 from qumind.core.ingestion.errors import UnsupportedMediaType
+from qumind.core.jobs.errors import InvalidJobInput, UnknownPipeline
 from qumind.core.observability import get_logger
 
 REQUEST_ID_HEADER = "X-Request-Id"
 INTERNAL_ERROR_MESSAGE = "An internal error occurred"
 JSON_INVALID_TYPE = "json_invalid"
+UNION_TAG_INVALID_TYPE = "union_tag_invalid"  # several pipelines installed
+LITERAL_ERROR_TYPE = "literal_error"  # one pipeline installed: its name is a Literal
+_JOB_SUBMISSION_PATH = re.compile(r"^/v1/namespaces/[^/]+/jobs$")
+_BODY_LOC_DEPTH = 3  # ("body", <pipeline variant>, "input", ...) or ("body", "input", ...)
 
 # Ordered: first match wins, so subclasses must precede their bases.
 _STATUS_BY_ERROR: tuple[tuple[type[QumindError], int], ...] = (
     (InvalidApiKey, HTTPStatus.UNAUTHORIZED),
+    (RateLimited, HTTPStatus.TOO_MANY_REQUESTS),
     (UnsupportedMediaType, HTTPStatus.UNSUPPORTED_MEDIA_TYPE),
     (NotFoundError, HTTPStatus.NOT_FOUND),
     (ConflictError, HTTPStatus.CONFLICT),
@@ -110,9 +118,51 @@ def _status_for(exc: QumindError) -> int:
     return HTTPStatus.INTERNAL_SERVER_ERROR
 
 
+def _error_headers(exc: QumindError, status: int) -> dict[str, str] | None:
+    if status == HTTPStatus.UNAUTHORIZED:
+        return {"WWW-Authenticate": "Bearer"}
+    if isinstance(exc, RateLimited):
+        return {"Retry-After": str(exc.retry_after_s)}
+    return None
+
+
 def _validation_errors(exc: RequestValidationError) -> list[dict[str, Any]]:
     # Only location, type and the library message; never the submitted input value.
     return [{"loc": list(e["loc"]), "type": e["type"], "message": e["msg"]} for e in exc.errors()]
+
+
+def _is_unknown_pipeline(error: Mapping[str, Any]) -> bool:
+    """Only the envelope's own ``pipeline`` tag: a union or literal nested in ``input`` has a
+    longer location and stays an input error."""
+    loc = tuple(error["loc"])
+    if error["type"] == UNION_TAG_INVALID_TYPE:
+        return loc == ("body",)
+    return error["type"] == LITERAL_ERROR_TYPE and loc == ("body", "pipeline")
+
+
+def _job_input_errors(exc: RequestValidationError) -> list[dict[str, Any]] | None:
+    """Errors under a job body's ``input``, relative to it; ``None`` if any lies elsewhere."""
+    relative: list[dict[str, Any]] = []
+    for e in exc.errors():
+        loc = list(e["loc"])
+        if "input" not in loc[1:_BODY_LOC_DEPTH]:
+            return None
+        rest = loc[loc.index("input") + 1 :]
+        relative.append({"loc": rest, "type": e["type"], "message": e["msg"]})
+    return relative
+
+
+def _job_submission_error(request: Request, exc: RequestValidationError) -> QumindError | None:
+    """Job bodies report pipeline-input faults as ``invalid_job_input`` and an unnamed pipeline
+    as ``unknown_pipeline`` (spec §6.7, D19), instead of the generic ``validation_error``."""
+    if request.method != "POST" or not _JOB_SUBMISSION_PATH.match(request.url.path):
+        return None
+    if any(_is_unknown_pipeline(e) for e in exc.errors()):
+        return UnknownPipeline()
+    input_errors = _job_input_errors(exc)
+    if input_errors:
+        return InvalidJobInput(data={"errors": input_errors})
+    return None
 
 
 def register_exception_handlers(app: FastAPI, settings: Settings) -> None:
@@ -127,7 +177,7 @@ def register_exception_handlers(app: FastAPI, settings: Settings) -> None:
             code = QumindError.code
         else:
             message, data, code = exc.message, exc.data, exc.code
-        headers = {"WWW-Authenticate": "Bearer"} if status == HTTPStatus.UNAUTHORIZED else None
+        headers = _error_headers(exc, status)
         return error_response(
             settings,
             status=status,
@@ -164,6 +214,9 @@ def register_exception_handlers(app: FastAPI, settings: Settings) -> None:
                 message="The request body could not be parsed",
                 request_id=_request_id(request),
             )
+        job_error = _job_submission_error(request, exc)
+        if job_error is not None:
+            return await handle_domain(request, job_error)
         return error_response(
             settings,
             status=HTTPStatus.UNPROCESSABLE_ENTITY,

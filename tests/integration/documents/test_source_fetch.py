@@ -3,6 +3,7 @@
 import json
 import uuid
 from collections.abc import AsyncIterator
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import text
@@ -25,13 +26,14 @@ from qumind.core.ingestion.parsers import MediaType
 from qumind.core.ingestion.service import IndexingService, IndexOutcome
 from qumind.core.ingestion.source_fetch import FetchOutcome
 from qumind.core.ingestion.tasks import INDEX_DOCUMENT_TASK, index_job_id
+from qumind.core.jobs.handlers import TaskHandlers
+from qumind.core.jobs.tasks import RetryDelays, RetryTask
 from qumind.core.llm.embedder import Embedder
 from qumind.core.metering.service import MeteringService
 from qumind.core.tenancy.errors import NamespacePurging
 from qumind.core.tenancy.models import NamespaceStatus
 from tests.fakes.fetcher import DEFAULT_BODY
 from tests.fakes.model_server import FakeModelServer
-from tests.integration.conftest import DbUrls
 from tests.integration.documents.fetch_rig import COLLECTION, DOC, MARKDOWN, URL, FetchRig
 from tests.integration.seeding import owner_engine, set_namespace_status
 from tests.integration.topic_stack import (
@@ -40,6 +42,7 @@ from tests.integration.topic_stack import (
     role_models,
     topic_extractor,
 )
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 
@@ -156,7 +159,7 @@ async def test_document_deleted_during_download_writes_no_object(fetch_rig: Fetc
 
     async def delete_document() -> None:
         async with rig.db.unit_of_work(rig.ctx()) as s:
-            await rig.documents.delete_document(s, rig.world.app, rig.ns, COLLECTION, DOC)
+            await rig.deletion.delete_document(s, rig.world.app, rig.ns, COLLECTION, DOC)
 
     rig.fetcher.during = delete_document
 
@@ -555,3 +558,101 @@ async def test_park_raises_when_the_document_cannot_be_marked_failed(
 
     with pytest.raises(RuntimeError, match="mark_fetch_failed"):
         await rig.run_fetch(file_id)
+
+
+async def test_file_store_failure_on_final_attempt_parks_fetch_failed(fetch_rig: FetchRig) -> None:
+    rig = fetch_rig
+    await rig.put()
+    file_id = await requested(rig)
+    rig.store.fail_on_put = True
+
+    result = await rig.run_fetch(file_id, final=True)
+
+    doc = await rig.doc_row()
+    assert (result.outcome, result.error_code) == (FetchOutcome.FAILED, "fetch_failed")
+    assert doc["status"] == "failed"
+    assert doc["index_error"] == {
+        "code": "fetch_failed",
+        "message": "The file could not be fetched",
+        "data": {"reason": "storage_failed"},
+    }
+    assert (await rig.current_file())["status"] == "failed"
+
+
+async def test_file_store_failure_before_final_attempt_is_transient_and_writes_nothing(
+    fetch_rig: FetchRig,
+) -> None:
+    rig = fetch_rig
+    await rig.put()
+    file_id = await requested(rig)
+    rig.store.fail_on_put = True
+
+    with pytest.raises(FetchTransient) as raised:
+        await rig.run_fetch(file_id, final=False)
+
+    assert raised.value.reason is FetchReason.STORAGE_FAILED
+    assert (await rig.current_file())["status"] == "pending"
+    assert (await rig.doc_row())["status"] == "pending"
+
+
+async def test_fetch_task_retries_storage_failure_through_all_attempts_to_storage_failed(
+    fetch_rig: FetchRig,
+) -> None:
+    rig = fetch_rig
+    await rig.put()
+    file_id = await requested(rig)
+    rig.store.fail_on_put = True
+    handlers = TaskHandlers(
+        indexing=cast(Any, None),
+        fetches=rig.fetch,
+        cleanup=cast(Any, None),
+        jobs=cast(Any, None),
+        sweeper=cast(Any, None),
+        max_attempts=3,
+        retry_delays=RetryDelays(base_s=1.0, max_s=10.0, jitter=lambda _: 0.0),
+    )
+    args = {"namespace_id": str(rig.ns), "file_id": str(file_id)}
+
+    for attempt in (1, 2):
+        with pytest.raises(RetryTask):
+            await handlers.fetch_file(args, attempt=attempt)
+        assert (await rig.doc_row())["status"] == "pending"
+    await handlers.fetch_file(args, attempt=3)
+
+    doc = await rig.doc_row()
+    assert doc["status"] == "failed"
+    assert doc["index_error"] == {
+        "code": "fetch_failed",
+        "message": "The file could not be fetched",
+        "data": {"reason": "storage_failed"},
+    }
+    assert (await rig.current_file())["status"] == "failed"
+
+
+async def test_expire_fetch_parks_a_pending_fetch_as_expired(fetch_rig: FetchRig) -> None:
+    rig = fetch_rig
+    await rig.put()
+    file_id = await requested(rig)
+
+    result = await rig.fetch.expire_fetch(rig.ns, file_id)
+
+    doc = await rig.doc_row()
+    assert (result.outcome, result.error_code) == (FetchOutcome.FAILED, "fetch_failed")
+    assert doc["index_error"] == {
+        "code": "fetch_failed",
+        "message": "The file could not be fetched",
+        "data": {"reason": "expired"},
+    }
+    assert (await rig.current_file())["status"] == "failed"
+
+
+async def test_expire_fetch_on_a_finished_fetch_is_a_no_op(fetch_rig: FetchRig) -> None:
+    rig = fetch_rig
+    await rig.put()
+    file_id = await requested(rig)
+    await rig.run_fetch(file_id)
+
+    result = await rig.fetch.expire_fetch(rig.ns, file_id)
+
+    assert result.outcome is FetchOutcome.ALREADY_DONE
+    assert (await rig.current_file())["status"] == "stored"

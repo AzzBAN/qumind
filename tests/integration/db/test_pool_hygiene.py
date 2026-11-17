@@ -5,8 +5,8 @@ from pydantic import SecretStr
 from sqlalchemy import text
 
 from qumind.core.db.engine import create_engine
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

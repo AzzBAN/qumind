@@ -3,6 +3,9 @@
 import json
 
 from qumind.api.openapi_export import SNAPSHOT_PATH, build_openapi
+from qumind.core.jobs.registry import PipelineRegistry
+from tests.fakes.echo_pipeline import ECHO_PIPELINE
+from tests.unit.api.test_job_routes import PING_PIPELINE
 
 
 def test_openapi_matches_committed_snapshot() -> None:
@@ -47,3 +50,85 @@ def test_every_schema_field_has_description() -> None:
     ]
 
     assert missing == []
+
+
+def test_openapi_shows_one_discriminated_variant_per_injected_pipeline() -> None:
+    registry = PipelineRegistry()
+    registry.register(ECHO_PIPELINE)
+    registry.register(PING_PIPELINE)
+
+    spec = build_openapi(registry)
+
+    post = spec["paths"]["/v1/namespaces/{namespace}/jobs"]["post"]
+    body = post["requestBody"]["content"]["application/json"]["schema"]
+    assert body["discriminator"]["propertyName"] == "pipeline"
+    assert set(body["discriminator"]["mapping"]) == {"echo", "ping"}
+
+
+def test_openapi_is_independent_of_installed_entry_points() -> None:
+    assert build_openapi(PipelineRegistry()) == build_openapi(PipelineRegistry())
+
+
+def test_job_status_never_exposes_cancelled() -> None:
+    schemas = build_openapi()["components"]["schemas"]
+
+    assert schemas["JobStatusName"]["enum"] == ["queued", "running", "succeeded", "failed"]
+    for name in ("JobResponse", "JobAcceptedResponse"):
+        ref = schemas[name]["properties"]["status"]["$ref"]
+        assert ref.endswith("/JobStatusName")
+
+
+def test_get_job_documents_no_namespace_purging_conflict() -> None:
+    spec = build_openapi()
+
+    get = spec["paths"]["/v1/namespaces/{namespace}/jobs/{job_id}"]["get"]
+    assert "409" not in get["responses"]
+    assert "purging" not in get["description"] + get["summary"]
+
+
+JOB_SCHEMAS = {"JobResponse", "JobAcceptedResponse", "JobErrorResponse"}
+
+
+def test_every_job_field_has_examples() -> None:
+    spec = build_openapi(_registry_with_echo())
+
+    missing = [
+        f"{name}.{prop}"
+        for name, schema in spec["components"]["schemas"].items()
+        if name in JOB_SCHEMAS or name.endswith(("JobRequest", "Report"))
+        for prop, value in schema.get("properties", {}).items()
+        if "examples" not in value and "example" not in value
+    ]
+
+    assert missing == []
+
+
+def _registry_with_echo() -> PipelineRegistry:
+    registry = PipelineRegistry()
+    registry.register(ECHO_PIPELINE)
+    return registry
+
+
+# Namespace-level writes (PUT/DELETE/freeze/unfreeze) never take the document write fence.
+_NAMESPACE_LEVEL_PATHS = {
+    "/v1/namespaces/{namespace}",
+    "/v1/namespaces/{namespace}/freeze",
+    "/v1/namespaces/{namespace}/unfreeze",
+}
+
+
+def test_every_fenced_write_route_documents_409_namespace_purging() -> None:
+    spec = build_openapi()
+
+    writes = [
+        (path, method, op)
+        for path, item in spec["paths"].items()
+        if path.startswith("/v1/namespaces/{namespace}/") and path not in _NAMESPACE_LEVEL_PATHS
+        for method, op in item.items()
+        if method != "get"
+    ]
+
+    assert any(path.endswith("/files/fetch") for path, _, _ in writes)
+    for path, method, op in writes:
+        description = op["responses"].get("409", {}).get("description", "")
+        assert "namespace_purging" in description, f"{method.upper()} {path}"

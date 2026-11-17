@@ -16,13 +16,14 @@ from qumind.core.metering.repo import UsageRepo
 from qumind.core.metering.schemas import IndexingUsage, JobUsage
 from qumind.core.metering.service import MeteringService
 from qumind.core.usage_types import AttemptOutcome, ModelCallUsage, ModelOperation
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import (
     owner_engine,
     seed_client_app,
+    seed_job,
     seed_namespace,
     set_namespace_status,
 )
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 
@@ -75,10 +76,13 @@ def _usage(
 async def world(migrated_db: DbUrls) -> dict[str, uuid.UUID]:
     async with owner_engine(migrated_db) as eng:
         app = await seed_client_app(eng, "a")
+        ns_a = await seed_namespace(eng, app, "a")
         return {
             "app": app,
-            "ns_a": await seed_namespace(eng, app, "a"),
+            "ns_a": ns_a,
             "ns_b": await seed_namespace(eng, app, "b"),
+            "job_a": await seed_job(eng, app, ns_a),
+            "job_a2": await seed_job(eng, app, ns_a),
         }
 
 
@@ -97,7 +101,7 @@ async def _summary(
 async def test_job_usage_row_is_written_with_cost_and_source(
     app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
 ) -> None:
-    ns, job = world["ns_a"], uuid.uuid4()
+    ns, job = world["ns_a"], world["job_a"]
 
     await service.recorder_for(JobUsage(ns, job, 2)).record(_usage())
 
@@ -134,13 +138,13 @@ async def test_indexing_usage_records_source_document_key_and_collection_key(
 async def test_summarize_job_totals_by_role(
     app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
 ) -> None:
-    ns, job = world["ns_a"], uuid.uuid4()
+    ns, job = world["ns_a"], world["job_a"]
     rec = service.recorder_for(JobUsage(ns, job, 1))
     await rec.record(_usage(input_tokens=2_000_000_000, output_tokens=0))
     await rec.record(_usage(input_tokens=2_000_000_000, output_tokens=0))  # sum > int4
     await rec.record(_usage(outcome=AttemptOutcome.TIMEOUT, estimated=300))
     await rec.record(_usage(ModelRole.EMBEDDER, input_tokens=70, output_tokens=0))
-    await service.recorder_for(JobUsage(ns, uuid.uuid4(), 1)).record(_usage())  # other job
+    await service.recorder_for(JobUsage(ns, world["job_a2"], 1)).record(_usage())  # other job
 
     summary = await _summary(app_db, service, ns, job)
 
@@ -158,6 +162,37 @@ async def test_summarize_job_totals_by_role(
     assert summary.cost_micros_by_currency == {"USD": 4_000_000_000}
 
 
+async def test_summarize_job_breaks_usage_down_per_job_attempt(
+    app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
+) -> None:
+    ns, job = world["ns_a"], world["job_a"]
+    await service.recorder_for(JobUsage(ns, job, 1)).record(
+        _usage(outcome=AttemptOutcome.TIMEOUT, estimated=40)
+    )
+    await service.recorder_for(JobUsage(ns, job, 2)).record(_usage())
+    await service.recorder_for(JobUsage(ns, job, 2)).record(_usage(ModelRole.EMBEDDER))
+    await service.recorder_for(JobUsage(ns, world["job_a2"], 1)).record(_usage())  # other job
+
+    summary = await _summary(app_db, service, ns, job)
+
+    first, second = summary.by_attempt
+    assert (first.job_attempt, first.model_calls) == (1, 1)
+    assert (first.input_tokens, first.estimated_input_tokens) == (0, 40)
+    assert (second.job_attempt, second.model_calls) == (2, 2)
+    assert second.input_tokens == 2000
+    assert second.cost_micros_by_currency == {"USD": 2000}
+
+
+async def test_summarize_job_by_attempt_cannot_see_other_namespaces(
+    app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
+) -> None:
+    await service.recorder_for(JobUsage(world["ns_a"], world["job_a"], 1)).record(_usage())
+
+    summary = await _summary(app_db, service, world["ns_b"], world["job_a"])
+
+    assert summary.by_attempt == ()
+
+
 async def test_summarize_job_without_events_is_empty(
     app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
 ) -> None:
@@ -170,7 +205,7 @@ async def test_summarize_job_without_events_is_empty(
 async def test_usage_persists_when_callers_transaction_rolls_back(
     app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
 ) -> None:
-    ns, job = world["ns_a"], uuid.uuid4()
+    ns, job = world["ns_a"], world["job_a"]
     rec = service.recorder_for(JobUsage(ns, job, 1))
 
     async def failing_step() -> None:
@@ -192,7 +227,7 @@ async def test_purging_namespace_drops_usage_with_warning_and_does_not_raise(
     world: dict[str, uuid.UUID],
     migrated_db: DbUrls,
 ) -> None:
-    ns, job = world["ns_a"], uuid.uuid4()
+    ns, job = world["ns_a"], world["job_a"]
     async with owner_engine(migrated_db) as eng:
         await set_namespace_status(eng, world["app"], ns, "purging")
 
@@ -206,7 +241,7 @@ async def test_purging_namespace_drops_usage_with_warning_and_does_not_raise(
 async def test_summary_cannot_read_other_namespaces_usage(
     app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
 ) -> None:
-    job = uuid.uuid4()
+    job = world["job_a"]
     await service.recorder_for(JobUsage(world["ns_a"], job, 1)).record(_usage())
 
     # Repo filter alone (RLS context deliberately set to the owning namespace).
@@ -241,7 +276,7 @@ async def test_app_role_update_and_delete_on_usage_fail(
     app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
 ) -> None:
     ns = world["ns_a"]
-    await service.recorder_for(JobUsage(ns, uuid.uuid4(), 1)).record(_usage())
+    await service.recorder_for(JobUsage(ns, world["job_a"], 1)).record(_usage())
 
     for sql in ("UPDATE usage_event SET cost_micros = 0", "DELETE FROM usage_event"):
         with pytest.raises(ProgrammingError):

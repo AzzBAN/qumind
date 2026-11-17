@@ -1,0 +1,143 @@
+{
+  "documents": [
+    {"key": "geology--volcanoes", "file": "documents/volcanoes.md", "group": "geology", "group_order": 1},
+    {"key": "agriculture--coffee-processing", "file": "documents/coffee_processing.txt", "group": "agriculture", "group_order": 2},
+    {"key": "weather--monsoon", "file": "retrieval/monsoon.md", "group": "weather", "group_order": 3},
+    {"key": "coast--mangroves", "file": "retrieval/mangroves.md", "group": "coast", "group_order": 4}
+  ],
+  "concepts": [
+    {
+      "id": "plate_boundaries",
+      "labels": ["Plate boundaries", "Subduction and spreading plates"],
+      "description": "Volcanoes that form where tectonic plates separate or one plate sinks under another.",
+      "evidence": ["a process called subduction", "Where two plates pull apart"]
+    },
+    {
+      "id": "hotspots",
+      "labels": ["Hotspots", "Mantle hotspots"],
+      "description": "Chains of volcanoes formed as a plate moves over a column of hot mantle rock.",
+      "evidence": ["A hotspot is a column of unusually hot rock", "over a fixed hotspot"]
+    },
+    {
+      "id": "effusive_eruptions",
+      "labels": ["Effusive eruptions", "Gentle lava-flow eruptions"],
+      "description": "Quiet eruptions of runny magma that pour out as lava flows.",
+      "evidence": ["Effusive eruptions are the gentlest kind", "build broad shield volcanoes"]
+    },
+    {
+      "id": "pyroclastic_flows",
+      "labels": ["Pyroclastic flows", "Pyroclastic avalanches"],
+      "description": "Fast avalanches of hot gas, ash, and rock that race down a volcano.",
+      "evidence": ["A pyroclastic flow is an avalanche of hot gas", "sent pyroclastic flows down two valleys"]
+    },
+    {
+      "id": "ash_fall",
+      "labels": ["Ash fall", "Falling volcanic ash"],
+      "description": "Volcanic ash that spreads far from an eruption and damages roofs, engines, and crops.",
+      "evidence": ["Ash fall, which spreads furthest", "Ash fell on towns more than a hundred kilometres away"]
+    },
+    {
+      "id": "lahars",
+      "labels": ["Lahars", "Volcanic mudflows"],
+      "description": "Mudflows of volcanic ash and water that follow river valleys, often triggered by heavy rain.",
+      "evidence": [
+        "Lahars, which are mudflows of ash and water",
+        "produced several lahars that buried a bridge",
+        "down the river valleys as a lahar",
+        "warn of a coming mudflow"
+      ]
+    },
+    {
+      "id": "volcano_monitoring",
+      "labels": ["Volcano monitoring", "Monitoring volcanic unrest"],
+      "description": "Observatories tracking earthquakes, gas, and ground swelling to detect rising magma.",
+      "evidence": [
+        "A network of seismometers around the volcano records them",
+        "Satellite radar, tiltmeters, and precise positioning receivers",
+        "the seismometers began to register swarms of shallow earthquakes"
+      ]
+    },
+    {
+      "id": "alerts_evacuation",
+      "labels": ["Alert levels and evacuation", "Evacuation planning"],
+      "description": "Alert levels, evacuation routes, and shelters that keep people near a volcano safe.",
+      "evidence": ["keeping evacuation routes open", "moved to the shelters over two days"]
+    },
+    {
+      "id": "volcanic_soils",
+      "labels": ["Fertile volcanic soils", "Volcanic soils"],
+      "description": "Why fertile volcanic soils draw farming communities onto active volcanoes.",
+      "evidence": ["because volcanic soils are fertile"]
+    },
+    {
+      "id": "washed_process",
+      "labels": ["Washed coffee process", "Wet processing of coffee"],
+      "description": "Removing the fruit, fermenting off the mucilage, and washing coffee seeds with water.",
+      "evidence": ["In the washed process", "natural fermentation loosens the mucilage"]
+    },
+    {
+      "id": "sun_drying",
+      "labels": ["Sun drying", "Drying crops in the sun"],
+      "description": "Spreading harvested cherries or crops on beds and patios to dry in the sun, turning them to prevent mould.",
+      "evidence": [
+        "dried in the sun for three to six weeks",
+        "depends on reliable sunshine",
+        "spread on mats, patios, and raised beds to dry in the sun"
+      ]
+    },
+    {
+      "id": "honey_process",
+      "labels": ["Honey process", "Honey-processed coffee"],
+      "description": "Drying coffee seeds with some or all of the sticky mucilage left on.",
+      "evidence": ["The honey process sits between the two", "from yellow honey with little mucilage to black honey"]
+    },
+    {
+      "id": "wet_hulling",
+      "labels": ["Wet hulling", "Wet-hulled coffee"],
+      "description": "Removing the parchment while coffee seeds are still damp to speed drying in humid regions.",
+      "evidence": ["Some producers in humid regions use wet hulling", "The parchment layer is removed while the seeds are still damp"]
+    },
+    {
+      "id": "green_bean_grading",
+      "labels": ["Grading green beans", "Milling and sorting green coffee"],
+      "description": "Milling, grading, and sorting dried coffee before storage.",
+      "evidence": ["grade the green beans by size and density", "pick out defective beans by hand or by machine"]
+    },
+    {
+      "id": "monsoon_seasons",
+      "labels": ["Monsoon seasons", "Wet and dry monsoon"],
+      "description": "The yearly switch between the wet monsoon and the dry monsoon in the tropics.",
+      "evidence": ["During the wet monsoon", "During the dry monsoon the winds reverse"]
+    },
+    {
+      "id": "river_floods",
+      "labels": ["River floods", "Lowland flooding"],
+      "description": "Rivers overflowing onto floodplains after heavy rain, and ways to reduce the damage.",
+      "evidence": ["Rivers overflow their banks", "towns built on the floodplain"]
+    },
+    {
+      "id": "mangrove_roots",
+      "labels": ["Mangrove roots", "Breathing and stilt roots"],
+      "description": "How mangrove roots breathe and cope with salt in tidal mud.",
+      "evidence": ["pencil-like breathing roots", "arching stilt roots"]
+    },
+    {
+      "id": "coastal_protection",
+      "labels": ["Coastal protection", "Mangroves as a sea wall"],
+      "description": "Mangrove belts slowing waves and storm surges and trapping mud along the shore.",
+      "evidence": ["a storm surge loses much of its strength", "slow incoming waves"]
+    },
+    {
+      "id": "fish_nurseries",
+      "labels": ["Fish nurseries", "Nursery habitat for young fish"],
+      "description": "Sheltered water among mangrove roots where young fish, shrimp, and crabs grow.",
+      "evidence": ["a nursery for young fish"]
+    },
+    {
+      "id": "mangrove_replanting",
+      "labels": ["Mangrove replanting", "Restoring mangrove coasts"],
+      "description": "Restoring mangroves by fixing water flow and planting seedlings at the right level.",
+      "evidence": ["Seedlings planted too low drown", "raise seedlings in nurseries"]
+    }
+  ]
+}

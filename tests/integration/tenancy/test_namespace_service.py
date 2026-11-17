@@ -10,13 +10,13 @@ from qumind.core.tenancy.errors import NamespaceFrozen, NamespaceNotFound, Names
 from qumind.core.tenancy.models import NamespaceStatus
 from qumind.core.tenancy.repo import NamespaceRepo
 from qumind.core.tenancy.service import NamespaceService, acquire_write_fence, require_active
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import (
     owner_engine,
     seed_client_app,
     seed_namespace,
     set_namespace_status,
 )
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

@@ -9,8 +9,8 @@ from sqlalchemy import text
 
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
+from qumind.core.documents.cleanup import CleanupOutcome
 from qumind.core.documents.repo import DocumentRepo
-from qumind.core.documents.service import CleanupOutcome
 from qumind.core.documents.tasks import DELETE_STORED_FILES_TASK
 from qumind.core.ingestion.commands import DocumentCommands
 from qumind.core.ingestion.tasks import FETCH_FILE_TASK, INDEX_DOCUMENT_TASK, index_job_id

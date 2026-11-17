@@ -129,6 +129,27 @@ class NamespaceService:
             return current
         return await self._transition(session, current, NamespaceStatus.ACTIVE, None)
 
+    async def begin_purge(
+        self, session: AsyncSession, client_app_id: uuid.UUID, external_key: str
+    ) -> NamespaceRead:
+        """``active|frozen`` to ``purging`` (spec §6.13 step 1); the row is returned as it is now.
+
+        A missing key, another client app's key, and an already purging namespace all raise
+        ``NamespaceNotFound``. The update's ``status <> 'purging'`` guard settles a race between
+        two deletes, and its row lock waits for in-flight ``FOR SHARE`` writers (D17).
+        """
+        current = await self.get_by_external_key(session, client_app_id, external_key)
+        row = await self._repo.set_status(
+            session,
+            client_app_id,
+            current.id,
+            status=NamespaceStatus.PURGING,
+            frozen_at=current.frozen_at,
+        )
+        if row is None:
+            raise NamespaceNotFound
+        return assert_belongs_to(NamespaceRead.model_validate(row), client_app_id)
+
     async def _transition(
         self,
         session: AsyncSession,

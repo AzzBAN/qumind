@@ -89,6 +89,8 @@ class FetchReason(StrEnum):
     CONTENT_ENCODING = "content_encoding"
     TLS_ERROR = "tls_error"
     PROTOCOL_ERROR = "protocol_error"
+    STORAGE_FAILED = "storage_failed"  # the file store refused the bytes on the final attempt
+    EXPIRED = "expired"  # still pending past the sweeper's expiry age
 
 
 def _fetch_data(reason: FetchReason, http_status: int | None) -> dict[str, object]:

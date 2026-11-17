@@ -235,3 +235,24 @@ class UrlFetcher:
         except _NETWORK_ERRORS as e:
             raise self._network_error(e, host) from e
         return bytes(buffer)
+
+
+class ConcurrencyLimitedFetcher:
+    """Caps the downloads one process runs at once (``QUMIND_FETCH__MAX_CONCURRENCY``).
+
+    Wraps the process's ``UrlFetcher``; callers beyond the cap wait for a slot.
+    """
+
+    def __init__(self, inner: UrlFetcher, *, max_concurrency: int) -> None:
+        if max_concurrency < 1:
+            msg = f"max_concurrency must be positive, got {max_concurrency}"
+            raise ValueError(msg)
+        self._inner = inner
+        self._slots = asyncio.Semaphore(max_concurrency)
+
+    async def fetch(self, url: str) -> FetchedFile:
+        async with self._slots:
+            return await self._inner.fetch(url)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()

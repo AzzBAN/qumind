@@ -47,6 +47,34 @@ def rate(numerator: int, denominator: int, *, empty: float) -> float:
     return numerator / denominator
 
 
+def normalized_entropy(weights: Sequence[float]) -> float:
+    """Shannon entropy of the weights' shares over ``ln(len(weights))``, in ``[0, 1]``.
+
+    1.0 is a perfectly even spread; 0.0 is everything in one slot (or nothing at all). Zero
+    weights count as empty slots, so a slot that got nothing lowers the score. One slot is
+    trivially even (1.0).
+    """
+    if any(weight < 0 for weight in weights):
+        raise ValueError("weights must not be negative")
+    total = math.fsum(weights)
+    if total == 0:
+        return 0.0
+    if len(weights) == 1:
+        return 1.0
+    shares = [weight / total for weight in weights if weight > 0]
+    entropy = -math.fsum(share * math.log(share) for share in shares)
+    return max(0.0, entropy / math.log(len(weights)))  # one non-zero share gives -0.0
+
+
+def contains_phrase(words: Sequence[str], phrase: Sequence[str]) -> bool:
+    """Whether ``phrase`` occurs in ``words`` as a contiguous run (both ``normalized_words``)."""
+    if not phrase:
+        raise ValueError("phrase must not be empty")
+    size = len(phrase)
+    target = tuple(phrase)
+    return any(tuple(words[i : i + size]) == target for i in range(len(words) - size + 1))
+
+
 def round_metric(value: float) -> float:
     """Round for the report, so baselines are stable across platforms."""
     return round(value, METRIC_DECIMALS)

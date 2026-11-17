@@ -7,7 +7,6 @@ Used by the admin CLI only (D14). ``session_scope`` must open a session on the p
 import secrets
 import uuid
 from dataclasses import dataclass, field
-from urllib.parse import urlparse
 
 from pydantic import SecretStr
 
@@ -18,11 +17,12 @@ from qumind.core.auth.repo import AuthRepo
 from qumind.core.auth.schemas import ApiKeyRecord, ClientApp
 from qumind.core.auth.secrets import encrypt_secret
 from qumind.core.auth.service import SessionScope
+from qumind.core.config import WebhookSettings
 from qumind.core.errors import InvalidInputError
+from qumind.core.net import AddressPolicy, InvalidEgressUrl, validate_url
 
 WEBHOOK_SECRET_BYTES = 32
 MAX_NAME_LENGTH = 200
-_ALLOWED_SCHEMES = frozenset({"http", "https"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,19 +41,28 @@ class WebhookConfigured:
     secret: str = field(repr=False)
 
 
-def _validate_webhook_url(url: str) -> None:
-    parsed = urlparse(url)
-    if parsed.scheme not in _ALLOWED_SCHEMES or not parsed.hostname:
-        raise InvalidWebhookUrl
+def _validate_webhook_url(url: str, policy: AddressPolicy) -> None:
+    """Same rules delivery applies at send time (D30): HTTPS, allowed port, public literal."""
+    try:
+        validate_url(url, policy)
+    except InvalidEgressUrl as error:
+        raise InvalidWebhookUrl from error
 
 
 class AdminAuthService:
     def __init__(
-        self, session_scope: SessionScope, pepper: SecretStr, encryption_key: SecretStr
+        self,
+        session_scope: SessionScope,
+        pepper: SecretStr,
+        encryption_key: SecretStr,
+        webhook_policy: AddressPolicy | None = None,
     ) -> None:
         self._session_scope = session_scope
         self._pepper = pepper
         self._encryption_key = encryption_key
+        self._webhook_policy = webhook_policy or AddressPolicy.from_settings(
+            WebhookSettings().egress_settings()
+        )
 
     async def create_client_app(self, name: str) -> ClientApp:
         cleaned = name.strip()
@@ -84,7 +93,7 @@ class AdminAuthService:
 
     async def set_webhook(self, client_app_id: uuid.UUID, url: str) -> WebhookConfigured:
         """Store ``url`` and a freshly generated secret (encrypted, bound to the client app)."""
-        _validate_webhook_url(url)
+        _validate_webhook_url(url, self._webhook_policy)
         secret = secrets.token_urlsafe(WEBHOOK_SECRET_BYTES)
         envelope = encrypt_secret(secret, self._encryption_key, client_app_id.bytes)
         async with self._session_scope() as session:

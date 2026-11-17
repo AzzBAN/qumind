@@ -3,8 +3,8 @@
   "run": {
     "suite": "smoke",
     "models": "fake",
-    "started_at": "2026-11-16T05:04:43.139847Z",
-    "duration_ms": 15
+    "started_at": "2026-11-17T08:55:25.343181Z",
+    "duration_ms": 3133
   },
   "metrics": [
     {
@@ -125,6 +125,118 @@
       "unit": "ms",
       "direction": "informational",
       "tolerance": 0.0
+    },
+    {
+      "name": "indexing.failed_document_rate",
+      "description": "Golden documents not indexed.",
+      "unit": "ratio",
+      "direction": "lower_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "indexing.latency_ms_per_document",
+      "description": "Indexing wall time per document.",
+      "unit": "ms",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "indexing.chunk_count",
+      "description": "Served chunks in the collection.",
+      "unit": "chunks",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "indexing.model_tokens_per_document",
+      "description": "Server-measured model tokens (input + output) per indexed document, per role.",
+      "unit": "tokens",
+      "direction": "lower_is_better",
+      "tolerance": 50.0
+    },
+    {
+      "name": "topics.purity",
+      "description": "Topic-document mentions that carry the topic's majority concept (no wrong merges).",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "topics.completeness",
+      "description": "Documents carrying a concept that its best topic reaches (no missed merges).",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "topics.topics_per_concept",
+      "description": "Live canonical topics per gold concept.",
+      "unit": "ratio",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "retrieval.evidence_reachability",
+      "description": "Gold evidence phrases intact in some served chunk.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "coverage.evenness",
+      "description": "Normalized entropy of returned tokens across top-level groups, one call.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "coverage.series_evenness",
+      "description": "Normalized entropy across groups over a recent_topic_ids series of calls.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "coverage.series_group_recall",
+      "description": "Top-level groups represented at least once over the series.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "coverage.budget_utilization",
+      "description": "Returned tokens / budget, one call.",
+      "unit": "ratio",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "targeted.recall",
+      "description": "Mean share of a concept's evidence phrases in what targeted returns for its topic.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "targeted.precision",
+      "description": "Mean share of returned chunks that carry the requested concept.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "targeted.unmatched_concept_rate",
+      "description": "Concepts no topic's chunks overlap (nothing a client could request).",
+      "unit": "ratio",
+      "direction": "lower_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "retrieval.latency_ms",
+      "description": "Mean wall time of one strategy call.",
+      "unit": "ms",
+      "direction": "informational",
+      "tolerance": 0.0
     }
   ],
   "measurements": [
@@ -230,7 +342,7 @@
         "chunker": "fixed_window_reference",
         "language": "en"
       },
-      "value": 0.0484
+      "value": 0.0525
     },
     {
       "metric": "chunking.latency_ms_per_document",
@@ -238,7 +350,7 @@
         "chunker": "fixed_window_reference",
         "language": "id"
       },
-      "value": 0.0405
+      "value": 0.0436
     },
     {
       "metric": "chunking.latency_ms_per_document",
@@ -246,7 +358,7 @@
         "chunker": "structure_aware",
         "language": "en"
       },
-      "value": 0.4753
+      "value": 0.5347
     },
     {
       "metric": "chunking.latency_ms_per_document",
@@ -254,7 +366,7 @@
         "chunker": "structure_aware",
         "language": "id"
       },
-      "value": 0.4261
+      "value": 0.479
     },
     {
       "metric": "chunking.over_max_rate",
@@ -671,6 +783,300 @@
         "language": "id"
       },
       "value": 0.0
+    },
+    {
+      "metric": "coverage.budget_utilization",
+      "labels": {
+        "language": "en",
+        "budget": "2000"
+      },
+      "value": 0.9065
+    },
+    {
+      "metric": "coverage.budget_utilization",
+      "labels": {
+        "language": "id",
+        "budget": "2000"
+      },
+      "value": 0.9975
+    },
+    {
+      "metric": "coverage.evenness",
+      "labels": {
+        "language": "en",
+        "budget": "2000",
+        "strategy": "coverage"
+      },
+      "value": 0.4294
+    },
+    {
+      "metric": "coverage.evenness",
+      "labels": {
+        "language": "en",
+        "budget": "2000",
+        "strategy": "path_order_reference"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "coverage.evenness",
+      "labels": {
+        "language": "id",
+        "budget": "2000",
+        "strategy": "coverage"
+      },
+      "value": 0.4322
+    },
+    {
+      "metric": "coverage.evenness",
+      "labels": {
+        "language": "id",
+        "budget": "2000",
+        "strategy": "path_order_reference"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "coverage.series_evenness",
+      "labels": {
+        "language": "en",
+        "budget": "2000"
+      },
+      "value": 0.8992
+    },
+    {
+      "metric": "coverage.series_evenness",
+      "labels": {
+        "language": "id",
+        "budget": "2000"
+      },
+      "value": 0.9041
+    },
+    {
+      "metric": "coverage.series_group_recall",
+      "labels": {
+        "language": "en",
+        "budget": "2000"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "coverage.series_group_recall",
+      "labels": {
+        "language": "id",
+        "budget": "2000"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "indexing.chunk_count",
+      "labels": {
+        "language": "en"
+      },
+      "value": 10.0
+    },
+    {
+      "metric": "indexing.chunk_count",
+      "labels": {
+        "language": "id"
+      },
+      "value": 10.0
+    },
+    {
+      "metric": "indexing.failed_document_rate",
+      "labels": {
+        "language": "en"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "indexing.failed_document_rate",
+      "labels": {
+        "language": "id"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "indexing.latency_ms_per_document",
+      "labels": {
+        "language": "en"
+      },
+      "value": 55.5635
+    },
+    {
+      "metric": "indexing.latency_ms_per_document",
+      "labels": {
+        "language": "id"
+      },
+      "value": 58.7981
+    },
+    {
+      "metric": "indexing.model_tokens_per_document",
+      "labels": {
+        "language": "en",
+        "role": "embedder"
+      },
+      "value": 808.0
+    },
+    {
+      "metric": "indexing.model_tokens_per_document",
+      "labels": {
+        "language": "en",
+        "role": "topic_extractor"
+      },
+      "value": 1048.0
+    },
+    {
+      "metric": "indexing.model_tokens_per_document",
+      "labels": {
+        "language": "id",
+        "role": "embedder"
+      },
+      "value": 740.5
+    },
+    {
+      "metric": "indexing.model_tokens_per_document",
+      "labels": {
+        "language": "id",
+        "role": "topic_extractor"
+      },
+      "value": 980.25
+    },
+    {
+      "metric": "retrieval.evidence_reachability",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "retrieval.evidence_reachability",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "retrieval.latency_ms",
+      "labels": {
+        "language": "en",
+        "strategy": "coverage"
+      },
+      "value": 8.1463
+    },
+    {
+      "metric": "retrieval.latency_ms",
+      "labels": {
+        "language": "en",
+        "strategy": "targeted"
+      },
+      "value": 5.0555
+    },
+    {
+      "metric": "retrieval.latency_ms",
+      "labels": {
+        "language": "id",
+        "strategy": "coverage"
+      },
+      "value": 4.6606
+    },
+    {
+      "metric": "retrieval.latency_ms",
+      "labels": {
+        "language": "id",
+        "strategy": "targeted"
+      },
+      "value": 4.2998
+    },
+    {
+      "metric": "targeted.precision",
+      "labels": {
+        "language": "en",
+        "budget": "1500"
+      },
+      "value": 0.9333
+    },
+    {
+      "metric": "targeted.precision",
+      "labels": {
+        "language": "id",
+        "budget": "1500"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "targeted.recall",
+      "labels": {
+        "language": "en",
+        "budget": "1500"
+      },
+      "value": 0.9875
+    },
+    {
+      "metric": "targeted.recall",
+      "labels": {
+        "language": "id",
+        "budget": "1500"
+      },
+      "value": 0.9875
+    },
+    {
+      "metric": "targeted.unmatched_concept_rate",
+      "labels": {
+        "language": "en",
+        "budget": "1500"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "targeted.unmatched_concept_rate",
+      "labels": {
+        "language": "id",
+        "budget": "1500"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "topics.completeness",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "topics.completeness",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "topics.purity",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "topics.purity",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "topics.topics_per_concept",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "topics.topics_per_concept",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
     }
   ]
 }

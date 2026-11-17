@@ -11,6 +11,8 @@ from qumind.core.config import (
     ModelRole,
     Settings,
     StructuredOutputMode,
+    SweepSettings,
+    WebhookSettings,
 )
 
 _REQUIRED = {
@@ -370,3 +372,126 @@ def test_topic_merge_threshold_rejects_out_of_range(
 
     with pytest.raises(ValidationError):
         _load()
+
+
+def test_sweep_expiry_must_exceed_pending_age() -> None:
+    with pytest.raises(ValueError, match="pending_fetch_expire_s"):
+        SweepSettings(stale_pending_age_s=100, pending_fetch_expire_s=100)
+
+
+def test_job_and_task_limits_come_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_JOB_TIMEOUT_S", "42")
+    monkeypatch.setenv("QUMIND_TASK_MAX_ATTEMPTS", "5")
+    monkeypatch.setenv("QUMIND_FETCH__MAX_CONCURRENCY", "7")
+    monkeypatch.setenv("QUMIND_SWEEP__STALE_PENDING_AGE_S", "90")
+
+    settings = _load()
+
+    assert (settings.job_timeout_s, settings.task_max_attempts) == (42, 5)
+    assert settings.fetch.max_concurrency == 7
+    assert settings.sweep.stale_pending_age_s == 90
+
+
+def test_task_retry_backoff_defaults_stay_below_the_stale_queued_age() -> None:
+    settings = _load()
+
+    assert 0 < settings.task_retry_base_s <= settings.task_retry_max_s
+    assert settings.task_retry_max_s < settings.sweep.stale_queued_job_age_s
+
+
+def test_task_retry_backoff_comes_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_TASK_RETRY_BASE_S", "2")
+    monkeypatch.setenv("QUMIND_TASK_RETRY_MAX_S", "30")
+
+    settings = _load()
+
+    assert (settings.task_retry_base_s, settings.task_retry_max_s) == (2, 30)
+
+
+@pytest.mark.parametrize(
+    ("base", "cap"),
+    [("10", "5"), ("1", "600"), ("1", "9999")],  # cap below base; cap at/above stale queued age
+)
+def test_task_retry_backoff_rejects_inconsistent_bounds(
+    monkeypatch: pytest.MonkeyPatch, base: str, cap: str
+) -> None:
+    monkeypatch.setenv("QUMIND_TASK_RETRY_BASE_S", base)
+    monkeypatch.setenv("QUMIND_TASK_RETRY_MAX_S", cap)
+
+    with pytest.raises(ValidationError):
+        _load()
+
+
+def test_webhook_settings_defaults_are_https_port_443_only() -> None:
+    webhook = _load().webhook
+
+    assert webhook.allowed_ports == (443,)
+    assert webhook.max_attempts == 6
+    assert webhook.egress_settings().allowed_ports == (443,)
+
+
+def test_webhook_egress_policy_ignores_the_fetch_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_FETCH__ALLOWED_PORTS", "[443, 8443]")
+    monkeypatch.setenv("QUMIND_FETCH__ALLOWED_HOSTS", '["files.example.com"]')
+
+    settings = _load()
+
+    assert settings.fetch.allowed_ports == (443, 8443)
+    assert settings.webhook.egress_settings().allowed_ports == (443,)
+    assert settings.webhook.egress_settings().allowed_hosts == ()
+
+
+def test_webhook_ports_are_configurable_by_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_WEBHOOK__ALLOWED_PORTS", "[443, 8443]")
+
+    assert _load().webhook.allowed_ports == (443, 8443)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"allowed_ports": (0,)},
+        {"allowed_ports": (70000,)},
+        {"retry_base_s": 10.0, "retry_max_s": 5.0},
+        {"max_attempts": 0},
+    ],
+)
+def test_invalid_webhook_settings_are_rejected(changes: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        WebhookSettings(**changes)  # type: ignore[arg-type]  # deliberately invalid values
+
+
+def test_webhook_deny_cidrs_reach_the_egress_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_WEBHOOK__DENY_CIDRS", '["8.8.8.0/24"]')
+
+    settings = _load().webhook
+
+    assert settings.deny_cidrs == ("8.8.8.0/24",)
+    assert settings.egress_settings().deny_cidrs == ("8.8.8.0/24",)
+
+
+def test_invalid_webhook_deny_cidr_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        WebhookSettings(deny_cidrs=("not-a-cidr",))
+
+
+def test_purge_settings_have_defaults_and_read_nested_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("QUMIND_PURGE__POLL_S", "2.5")
+
+    settings = _load()
+
+    assert settings.purge.poll_s == 2.5
+    assert settings.purge.max_tries > settings.task_max_attempts
+    assert settings.purge.task_timeout_s > settings.job_timeout_s
+
+
+def test_rate_limit_settings_load_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUMIND_RATE_LIMIT__ENABLED", "false")
+    monkeypatch.setenv("QUMIND_RATE_LIMIT__LIMIT", "5")
+    monkeypatch.setenv("QUMIND_RATE_LIMIT__WINDOW_S", "10")
+
+    limits = _load().rate_limit
+
+    assert (limits.enabled, limits.limit, limits.window_s) == (False, 5, 10)

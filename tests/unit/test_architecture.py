@@ -47,6 +47,10 @@ def test_adapters_never_import_orm_models_directly() -> None:
     assert_clean(rules.check_adapters_no_orm_models(REAL_ROOT))
 
 
+def test_adapters_never_import_each_other() -> None:
+    assert_clean(rules.check_adapters_isolated(REAL_ROOT))
+
+
 def test_core_has_no_product_vocabulary() -> None:
     assert_clean(rules.check_core_vocabulary(REAL_ROOT))
 
@@ -61,6 +65,7 @@ ALL_CHECKS: list[Check] = [
     rules.check_core_imports_no_adapters_or_pipelines,
     rules.check_pipelines_isolated,
     rules.check_adapters_no_orm_models,
+    rules.check_adapters_isolated,
     rules.check_core_vocabulary,
     rules.check_core_layering,
 ]
@@ -144,6 +149,37 @@ def test_adapter_check_flags_orm_model_import(tmp_path: Path, adapter: str, sour
     root = build(tmp_path, {f"{adapter}/routes.py": source})
 
     assert [v.rule for v in rules.check_adapters_no_orm_models(root)] == ["adapter-orm"]
+
+
+@pytest.mark.parametrize(
+    ("adapter", "source"),
+    [
+        ("cli", "from qumind.worker.runtime import build_runtime\n"),
+        ("worker", "import qumind.api.app\n"),
+        ("api", "from qumind.cli import main\n"),
+    ],
+)
+def test_adapter_check_flags_import_of_another_adapter(
+    tmp_path: Path, adapter: str, source: str
+) -> None:
+    root = build(tmp_path, {f"{adapter}/x.py": source})
+
+    assert [v.rule for v in rules.check_adapters_isolated(root)] == ["adapter-isolation"]
+
+
+def test_adapter_check_accepts_core_runtime_and_own_package(tmp_path: Path) -> None:
+    root = build(
+        tmp_path,
+        {"cli/x.py": "from qumind.core.runtime import build_runtime\nfrom qumind.cli import y\n"},
+    )
+
+    assert_clean(rules.check_adapters_isolated(root))
+
+
+def test_layering_check_flags_core_area_importing_the_runtime_root(tmp_path: Path) -> None:
+    root = build(tmp_path, {"core/jobs/x.py": "from qumind.core.runtime import build_runtime\n"})
+
+    assert [v.rule for v in rules.check_core_layering(root)] == ["core-layering"]
 
 
 def test_adapter_check_accepts_schemas_and_services(tmp_path: Path) -> None:

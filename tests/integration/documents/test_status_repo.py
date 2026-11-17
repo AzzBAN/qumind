@@ -11,7 +11,6 @@ from qumind.core.documents.repo import DocumentRepo
 from qumind.core.documents.schemas import NewChunk
 from qumind.core.documents.status_repo import CollectionStatusRepo
 from qumind.core.topics.listing import TopicListRepo
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
 from tests.integration.topics.rig import (
     CHUNKS,
@@ -27,6 +26,7 @@ from tests.integration.topics.rig import (
     merge,
     topics,
 )
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

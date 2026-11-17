@@ -6,7 +6,9 @@ third-party document. Never add real client documents (`isolation-and-security.m
 ## Layout
 
 ```
-<language>/documents/<name>.{md,txt,pdf}   # parsed with qumind.core.ingestion.parsers
+<language>/documents/<name>.{md,txt,pdf}   # chunking corpus, parsed with qumind.core.ingestion.parsers
+<language>/retrieval/collection.json       # golden retrieval collection: documents + gold concepts
+<language>/retrieval/<name>.md             # documents only the retrieval collection uses
 ```
 
 Every suite loads every language in `evals.corpus.REQUIRED_LANGUAGES` (`en`, `id`); a missing
@@ -21,9 +23,33 @@ language fails the run. Indonesian is the first required language (spec §6.9).
 | `id/documents/gunung_api.md` | Indonesian | Same structure as `volcanoes.md`, written in Indonesian (not a literal translation) |
 | `id/documents/pengolahan_kopi.txt` | Indonesian | Same structure as `coffee_processing.txt`, written in Indonesian |
 
+| `en/retrieval/monsoon.md` | English | 4 short h2 sections under one h1 (one chunk); shares the lahar and sun-drying concepts with the volcano and coffee documents |
+| `en/retrieval/mangroves.md` | English | 4 short h2 sections under one h1 (one chunk); concepts found nowhere else |
+| `id/retrieval/muson.md` | Indonesian | Same role as `monsoon.md`, written in Indonesian (not a literal translation) |
+| `id/retrieval/bakau.md` | Indonesian | Same role as `mangroves.md`, written in Indonesian |
+
 Provenance: authored 2026-11-16 for the chunking smoke suite (pulled forward from plan P1-47
 for P1-24). "Mount Seralin" / "Gunung Seralin" is fictional. General science content is
 paraphrased common knowledge, not copied from any source.
+
+The `retrieval/` documents were authored 2026-11-17 for the retrieval suite (plan P1-47), in
+the same way: synthetic, paraphrased general knowledge.
+
+## Golden retrieval collections (`retrieval/collection.json`)
+
+One collection per language. `documents` places files (paths relative to `<language>/`) into
+top-level path groups (`group`, `group_order`): `geology`, `agriculture`, `weather`, `coast`
+in English and `geologi`, `pertanian`, `cuaca`, `pesisir` in Indonesian. Group sizes are
+deliberately uneven (the volcano document is about two thirds of the tokens), so coverage has
+to spread a budget that a reading-order prefix would spend on one group.
+
+`concepts` are the gold labels, with the same 20 IDs in both languages. Each has label
+variants and a description (only the fake `topic_extractor` uses them) and **evidence**:
+short passages copied exactly from the documents (compared case- and punctuation-
+insensitively). A chunk carries a concept when it contains one of its evidence phrases.
+Two concepts (`lahars`, `sun_drying`) span two documents in different groups, so topic merge
+across documents is exercised. Loading fails if a phrase is in no document, or if a document
+carries fewer than 3 concepts (topic extraction needs at least 3 topics per document).
 
 Changing these files changes the baseline: re-run
 `uv run python -m evals.run --suite smoke --save-baseline` in the same change and report the

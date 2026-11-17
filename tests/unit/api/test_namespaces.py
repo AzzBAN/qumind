@@ -13,6 +13,7 @@ AUTH = {"Authorization": f"Bearer {VALID_KEY}"}
         ("PUT", "/v1/namespaces/ns"),
         ("POST", "/v1/namespaces/ns/freeze"),
         ("POST", "/v1/namespaces/ns/unfreeze"),
+        ("DELETE", "/v1/namespaces/ns"),
     ],
 )
 async def test_namespace_routes_require_bearer_key(
@@ -105,3 +106,30 @@ async def test_keys_are_case_sensitive(make_client: ClientFactory) -> None:
     upper = await client.put("/v1/namespaces/ORG", headers=AUTH)
 
     assert (lower.json()["namespace"], upper.json()["namespace"]) == ("org", "ORG")
+
+
+async def test_delete_returns_202_with_empty_body_and_passes_the_key(
+    make_client: ClientFactory,
+) -> None:
+    client = make_client()
+    fake: FakeNamespaces = make_client.app.state.namespaces  # type: ignore[attr-defined]
+    await client.put("/v1/namespaces/org-1", headers=AUTH)
+
+    response = await client.delete("/v1/namespaces/org-1", headers=AUTH)
+
+    assert (response.status_code, response.content) == (202, b"")
+    assert [(c[0], c[2]) for c in fake.calls] == [("put", "org-1"), ("purge", "org-1")]
+
+
+async def test_delete_of_unknown_or_already_purging_namespace_maps_to_404_envelope(
+    make_client: ClientFactory,
+) -> None:
+    client = make_client()
+    await client.put("/v1/namespaces/org-1", headers=AUTH)
+    await client.delete("/v1/namespaces/org-1", headers=AUTH)
+
+    repeated = await client.delete("/v1/namespaces/org-1", headers=AUTH)
+    unknown = await client.delete("/v1/namespaces/nope", headers=AUTH)
+
+    assert repeated.status_code == unknown.status_code == 404
+    assert repeated.json()["code"] == unknown.json()["code"] == "namespace_not_found"

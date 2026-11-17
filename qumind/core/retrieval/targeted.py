@@ -16,6 +16,7 @@ from typing import Final, Protocol
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qumind.core.documents.errors import CollectionNotFound
+from qumind.core.observability import span
 from qumind.core.retrieval.budget import TokenBudget
 from qumind.core.retrieval.errors import NoUsableTopics
 from qumind.core.retrieval.repo import RetrievalRepo
@@ -82,6 +83,16 @@ class TargetedRetriever:
         budget: TokenBudget,
     ) -> RetrievedContext:
         """Chunks for ``topic_ids`` in path order; ``CollectionNotFound`` or ``NoUsableTopics``."""
+        with span("retrieval.targeted", topics=len(topic_ids), budget_tokens=budget.max_tokens):
+            return await self._retrieve(session, scope, topic_ids, budget)
+
+    async def _retrieve(
+        self,
+        session: AsyncSession,
+        scope: RetrievalScope,
+        topic_ids: Sequence[uuid.UUID],
+        budget: TokenBudget,
+    ) -> RetrievedContext:
         found = await self._collections.count_collections(
             session, scope.namespace_id, scope.collection_ids
         )
