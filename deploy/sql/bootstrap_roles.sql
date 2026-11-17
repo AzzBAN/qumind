@@ -4,6 +4,8 @@
 -- Roles (database.md, plan B15):
 --   qumind_owner  owns the schema; used ONLY for migrations, purge, admin CLI writes.
 --   qumind_app    runtime role: LOGIN, NOSUPERUSER, NOBYPASSRLS, non-owner => RLS applies.
+--   qumind_sweeper NOLOGIN owner of the B16 SECURITY DEFINER sweeper functions (spec D31).
+--                 Not the table owner, not BYPASSRLS; granted to qumind_owner WITHOUT inherit.
 --
 -- Passwords come from the container env (QUMIND_DB_OWNER_PASSWORD / QUMIND_DB_APP_PASSWORD),
 -- set in docker-compose.yaml with dev-only defaults. Never commit real secrets.
@@ -16,10 +18,18 @@ SELECT format('CREATE ROLE qumind_owner LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qumind_owner') \gexec
 SELECT format('CREATE ROLE qumind_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD %L', :'app_pw')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qumind_app') \gexec
+-- D31: NOLOGIN sweeper role; no password.
+SELECT 'CREATE ROLE qumind_sweeper NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qumind_sweeper') \gexec
 
 -- Re-assert attributes and passwords on re-run.
 SELECT format('ALTER ROLE qumind_owner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', :'owner_pw') \gexec
 SELECT format('ALTER ROLE qumind_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', :'app_pw') \gexec
+ALTER ROLE qumind_sweeper NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+
+-- D31 (PG16+ syntax): owner can SET ROLE to the sweeper (to create functions owned by it)
+-- but does not inherit its privileges. Idempotent: re-granting updates the options in place.
+GRANT qumind_sweeper TO qumind_owner WITH INHERIT FALSE, SET TRUE;
 
 -- pgvector (>= 0.8, plan B19). Creating an extension needs superuser, hence done here.
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -36,6 +46,7 @@ SELECT format('GRANT TEMPORARY ON DATABASE %I TO qumind_owner', current_database
 ALTER SCHEMA public OWNER TO qumind_owner;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO qumind_app;
+GRANT USAGE, CREATE ON SCHEMA public TO qumind_sweeper;
 
 -- Default privileges for objects later created by qumind_owner (migrations).
 -- Deliberately conservative: NO blanket table DML. Per B15 the app role gets SELECT only on
