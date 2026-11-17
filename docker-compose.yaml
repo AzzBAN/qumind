@@ -1,11 +1,77 @@
-# Local dev stack. Default: postgres (pgvector) + redis.
-#   docker compose up -d                              # postgres + redis
-#   docker compose --profile dev-models up -d         # + ollama (CPU/dev models)
-#   docker compose --profile gpu up -d                # + vllm (GPU hosts)
+# Local dev stack.
+#   docker compose up -d --build                       # postgres + redis + migrate + api + worker
+#   docker compose --profile dev-models up -d          # + ollama (CPU/dev models)
+#   docker compose --profile gpu up -d                 # + vllm (GPU hosts)
+#   docker compose run --rm admin client-app list      # operator CLI (owner credentials)
 # Model weights live in named volumes; never baked into images or committed.
 # Credentials below are dev-only defaults; override via env or an uncommitted .env.
+#
+# Credential scoping (security): only `migrate`, `worker` and `admin` receive
+# QUMIND_ADMIN_DATABASE_URL (the qumind_owner role). The `api` service gets the
+# RLS-bound qumind_app URL only, so a compromised API process cannot bypass RLS.
 
 name: qumind
+
+# One image for every Qumind process; only `migrate` carries the build section (it is the
+# first service started), so a single build produces it.
+x-qumind-image: &qumind-image
+  image: qumind:dev
+
+# Model roles are deployment config. Null values pass a variable through only when it is set in
+# the shell or .env; unset ones are omitted (an empty string would be an invalid role entry).
+x-model-env: &model-env
+  QUMIND_MODELS__GENERATOR__BASE_URL:
+  QUMIND_MODELS__GENERATOR__MODEL:
+  QUMIND_MODELS__GENERATOR__API_KEY:
+  QUMIND_MODELS__GENERATOR__MAX_CONCURRENCY:
+  QUMIND_MODELS__GENERATOR__TIMEOUT_S:
+  QUMIND_MODELS__GENERATOR__STRUCTURED_OUTPUT:
+  QUMIND_MODELS__VERIFIER__BASE_URL:
+  QUMIND_MODELS__VERIFIER__MODEL:
+  QUMIND_MODELS__VERIFIER__API_KEY:
+  QUMIND_MODELS__VERIFIER__MAX_CONCURRENCY:
+  QUMIND_MODELS__VERIFIER__TIMEOUT_S:
+  QUMIND_MODELS__VERIFIER__STRUCTURED_OUTPUT:
+  QUMIND_MODELS__TOPIC_EXTRACTOR__BASE_URL:
+  QUMIND_MODELS__TOPIC_EXTRACTOR__MODEL:
+  QUMIND_MODELS__TOPIC_EXTRACTOR__API_KEY:
+  QUMIND_MODELS__TOPIC_EXTRACTOR__MAX_CONCURRENCY:
+  QUMIND_MODELS__TOPIC_EXTRACTOR__TIMEOUT_S:
+  QUMIND_MODELS__TOPIC_EXTRACTOR__STRUCTURED_OUTPUT:
+  QUMIND_MODELS__EMBEDDER__BASE_URL:
+  QUMIND_MODELS__EMBEDDER__MODEL:
+  QUMIND_MODELS__EMBEDDER__API_KEY:
+  QUMIND_MODELS__EMBEDDER__MAX_CONCURRENCY:
+  QUMIND_MODELS__EMBEDDER__TIMEOUT_S:
+  QUMIND_MODELS__RERANKER__BASE_URL:
+  QUMIND_MODELS__RERANKER__MODEL:
+  QUMIND_MODELS__RERANKER__API_KEY:
+  QUMIND_MODELS__RERANKER__MAX_CONCURRENCY:
+  QUMIND_MODELS__RERANKER__TIMEOUT_S:
+
+# Settings shared by every Qumind process. No database URLs here: each service picks its own.
+x-common-env: &common-env
+  QUMIND_ENV: ${QUMIND_ENV:-development}
+  QUMIND_REDIS_URL: redis://redis:6379/0
+  QUMIND_API_KEY_PEPPER: ${QUMIND_API_KEY_PEPPER:?set QUMIND_API_KEY_PEPPER in .env}
+  QUMIND_SECRET_ENCRYPTION_KEY: ${QUMIND_SECRET_ENCRYPTION_KEY:?set QUMIND_SECRET_ENCRYPTION_KEY in .env}
+  QUMIND_EMBEDDING_DIMENSIONS: ${QUMIND_EMBEDDING_DIMENSIONS:-1024}
+  QUMIND_FILE_STORAGE_ROOT: /var/lib/qumind/files
+  <<: *model-env
+
+x-app-db-url: &app-db-url
+  QUMIND_DATABASE_URL: postgresql+asyncpg://qumind_app:${QUMIND_DB_APP_PASSWORD:-qumind_dev_app}@postgres:5432/${QUMIND_PG_DB:-qumind}
+
+x-admin-db-url: &admin-db-url
+  QUMIND_ADMIN_DATABASE_URL: postgresql+asyncpg://qumind_owner:${QUMIND_DB_OWNER_PASSWORD:-qumind_dev_owner}@postgres:5432/${QUMIND_PG_DB:-qumind}
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
 
 services:
   postgres:
@@ -20,7 +86,8 @@ services:
       - "127.0.0.1:${QUMIND_PG_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # Runs only on first init of an empty data volume (*.sql files, alphabetical).
+      # Runs only on first init of an empty data volume. Creates qumind_owner, qumind_app
+      # and qumind_sweeper, the vector extension, and the grants.
       - ./deploy/sql:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -43,6 +110,80 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # One-shot: applies migrations as qumind_owner, then exits. api and worker wait for it.
+  migrate:
+    <<: [*qumind-image, *hardening]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: [*common-env, *admin-db-url, *app-db-url]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: [*qumind-image, *hardening]
+    command: ["qumind-api"]
+    environment:
+      <<: [*common-env, *app-db-url]
+      # Deliberately NO QUMIND_ADMIN_DATABASE_URL here (owner credentials never reach the API).
+      QUMIND_API_HOST: 0.0.0.0
+      QUMIND_API_PORT: "8000"
+    ports:
+      - "127.0.0.1:${QUMIND_API_PORT:-8000}:8000"
+    volumes:
+      - qumind_files:/var/lib/qumind/files
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+
+  worker:
+    <<: [*qumind-image, *hardening]
+    command: ["qumind-worker"]
+    environment:
+      <<: [*common-env, *app-db-url, *admin-db-url]
+      # Concurrency is config, not image defaults. Unset = the application default.
+      QUMIND_WORKER_MAX_JOBS:
+    volumes:
+      - qumind_files:/var/lib/qumind/files
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Operator CLI (client apps, API keys). Not started by `up`; run with
+  # `docker compose run --rm admin <args>` (profile-gated so it never idles).
+  admin:
+    <<: [*qumind-image, *hardening]
+    profiles: ["admin"]
+    entrypoint: ["qumind-cli"]
+    environment:
+      <<: [*common-env, *app-db-url, *admin-db-url]
+    volumes:
+      - qumind_files:/var/lib/qumind/files
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
   ollama:
     profiles: ["dev-models"]
     image: ollama/ollama:0.40.16
@@ -64,7 +205,7 @@ services:
       - "--port"
       - "8000"
     ports:
-      - "127.0.0.1:${QUMIND_VLLM_PORT:-8000}:8000"
+      - "127.0.0.1:${QUMIND_VLLM_PORT:-8001}:8000"
     volumes:
       - vllm_models:/root/.cache/huggingface
     ipc: host
@@ -80,5 +221,6 @@ services:
 volumes:
   pgdata:
   redisdata:
+  qumind_files:
   ollama_models:
   vllm_models:

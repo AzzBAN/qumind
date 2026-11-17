@@ -1,0 +1,26 @@
+# Keep the build context small and free of secrets, caches, weights and client data.
+.git
+.github
+.venv
+.env
+.env.*
+!.env.example
+secrets/
+**/__pycache__
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.coverage
+coverage.xml
+htmlcov
+graphify-out
+.claude
+.agent
+models/
+data/
+*.gguf
+*.safetensors
+tests
+evals
+docs
+samples
