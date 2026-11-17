@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 __all__ = ["RetrievalMetadata", "RetrievalScope", "RetrievedChunk", "RetrievedContext"]
 
-type StrategyName = Literal["full_scope", "targeted"]
+type StrategyName = Literal["full_scope", "coverage", "targeted"]
 
 
 class RetrievalScope(BaseModel):
@@ -67,6 +67,8 @@ class RetrievalMetadata:
     strategy: StrategyName
     chunk_count: int
     token_count: int
+    # Top-level path groups ``coverage`` could not represent (spec A13), in path order.
+    uncovered_group_keys: tuple[str, ...] = ()
     # Requested topic IDs ``targeted`` dropped: unknown, outside the allow-list, or orphaned (A12).
     dropped_topic_ids: tuple[uuid.UUID, ...] = ()
 
