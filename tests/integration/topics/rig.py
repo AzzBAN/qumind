@@ -8,7 +8,6 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from qumind.core.topics.service import TopicService, topic_embedding_text
 from sqlalchemy import text
 
 from qumind.core.config import TopicSettings
@@ -18,6 +17,7 @@ from qumind.core.documents.models import EMBEDDING_DIMENSIONS
 from qumind.core.documents.repo import ChunkRepo, CollectionRepo, DocumentRepo
 from qumind.core.documents.schemas import NewChunk
 from qumind.core.topics.schemas import EmbeddedTopics, TopicCandidate, TopicMergeResult
+from qumind.core.topics.service import TopicService, topic_embedding_text
 from tests.fakes.embedder import FakeEmbedder
 
 MODEL = "fake-embedder-a"

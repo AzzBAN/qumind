@@ -5,17 +5,17 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
+from qumind.core.config import TopicSettings
+from qumind.core.llm.schemas import Embeddings
+from qumind.core.llm.usage import UsageRecorder
+from qumind.core.topics.schemas import EmbeddedTopics, ExtractedTopic, TopicCandidate, TopicMatch
 from qumind.core.topics.service import (
     TopicService,
     choose_survivor,
     embed_topics,
     topic_embedding_text,
 )
-
-from qumind.core.config import TopicSettings
-from qumind.core.llm.schemas import Embeddings
-from qumind.core.llm.usage import UsageRecorder
-from qumind.core.topics.schemas import EmbeddedTopics, ExtractedTopic, TopicCandidate, TopicMatch
 from tests.fakes.embedder import FakeEmbedder
 from tests.unit.core.llm.conftest import RecordingRecorder
 
