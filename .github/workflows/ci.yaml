@@ -12,11 +12,52 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# No hosted model services or API keys anywhere in CI: evals run against the fakes.
+
 jobs:
-  lint-types-unit:
-    name: Lint, types, unit tests
+  lint-types:
+    name: Lint, types, lock and snapshots
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Lockfile is up to date
+        run: uv lock --check
+
+      - name: Sync dependencies
+        run: uv sync --locked
+
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Mypy
+        run: uv run mypy qumind && uv run mypy --strict evals tests/unit/evals tests/integration/evals
+
+      - name: OpenAPI snapshot is current
+        run: uv run python -m qumind.api.openapi_export --check
+        env:
+          QUMIND_DATABASE_URL: postgresql+asyncpg://snapshot:snapshot@localhost/snapshot
+          QUMIND_REDIS_URL: redis://localhost:6379/0
+          QUMIND_API_KEY_PEPPER: ci-snapshot-pepper
+          QUMIND_SECRET_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+      - name: Webhook schema snapshot is current
+        run: uv run python -m qumind.core.jobs.webhook_export --check
+
+  tests:
+    name: Unit and integration tests, coverage gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -29,16 +70,114 @@ jobs:
       - name: Sync dependencies
         run: uv sync --locked
 
-      - name: Ruff format
-        run: uv run ruff format --check .
-
-      - name: Ruff lint
-        run: uv run ruff check .
-
-      - name: Mypy
-        run: uv run mypy qumind
-
-      # Unit tests only (addopts excludes integration). No --cov-fail-under yet:
-      # the 80% threshold (B23) is applied once integration tests join in P1-48.
+      # Unit tests only (addopts excludes integration marker).
       - name: Unit tests
         run: uv run pytest --cov=qumind
+
+      # Integration tests start Postgres+pgvector (and Redis where needed) through
+      # testcontainers; the runner provides Docker. Coverage is appended to the unit run and
+      # the combined result must be at least 80% (B23).
+      - name: Integration tests and combined coverage
+        run: uv run pytest -m integration --cov=qumind --cov-append --cov-fail-under=80
+
+  migrations:
+    name: Migrations up, down, up
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-superuser
+          POSTGRES_DB: qumind
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d qumind"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      # CI-only throwaway credentials for a service container that dies with the job.
+      QUMIND_DB_OWNER_PASSWORD: ci-owner
+      QUMIND_DB_APP_PASSWORD: ci-app
+      QUMIND_ADMIN_DATABASE_URL: postgresql+asyncpg://qumind_owner:ci-owner@localhost:5432/qumind
+      QUMIND_DATABASE_URL: postgresql+asyncpg://qumind_app:ci-app@localhost:5432/qumind
+      QUMIND_REDIS_URL: redis://localhost:6379/0
+      QUMIND_API_KEY_PEPPER: ci-migration-pepper
+      QUMIND_SECRET_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --locked
+
+      # The same bootstrap the compose stack runs: creates the three roles, the vector
+      # extension and the grants.
+      - name: Bootstrap database roles
+        run: psql "postgresql://postgres:ci-superuser@localhost:5432/qumind" -v ON_ERROR_STOP=1 -f deploy/sql/bootstrap_roles.sql
+
+      - name: Upgrade to head
+        run: uv run alembic upgrade head
+
+      - name: Downgrade to base
+        run: uv run alembic downgrade base
+
+      - name: Upgrade to head again
+        run: uv run alembic upgrade head
+
+  evals:
+    name: Eval smoke suite (fake model server)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --locked
+
+      # Real local models are optional and manual (--models local); CI uses the fakes.
+      - name: Eval smoke suite
+        run: uv run python -m evals.run --suite smoke --models fake
+
+  image:
+    name: Container image builds and runs as non-root
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build image
+        run: docker build --pull=false -t qumind:ci .
+
+      - name: Image runs as non-root with both entrypoints
+        run: |
+          test "$(docker run --rm --entrypoint id qumind:ci -u)" != "0"
+          docker run --rm --entrypoint python qumind:ci -c "import qumind.api.serve, qumind.worker.main"
+
+      - name: Compose file is valid
+        run: docker compose config --quiet
+        env:
+          QUMIND_API_KEY_PEPPER: ci-compose-pepper
+          QUMIND_SECRET_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+      - name: API service never receives owner credentials
+        run: |
+          docker compose config --format json \
+            | python3 -c "import json,sys; e=json.load(sys.stdin)['services']['api']['environment']; sys.exit('QUMIND_ADMIN_DATABASE_URL' in e)"
+        env:
+          QUMIND_API_KEY_PEPPER: ci-compose-pepper
+          QUMIND_SECRET_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
