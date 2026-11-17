@@ -1,6 +1,83 @@
 {
   "components": {
     "schemas": {
+      "AttemptUsageReport": {
+        "additionalProperties": false,
+        "properties": {
+          "cost_micros_by_currency": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Estimated cost of this attempt per currency, in millionths",
+            "examples": [
+              {
+                "USD": 600
+              }
+            ],
+            "title": "Cost Micros By Currency",
+            "type": "object"
+          },
+          "duration_ms": {
+            "description": "Total call time in milliseconds",
+            "examples": [
+              2400
+            ],
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "estimated_input_tokens": {
+            "description": "Estimated input tokens of unmeasured calls",
+            "examples": [
+              0
+            ],
+            "title": "Estimated Input Tokens",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "description": "Measured input tokens",
+            "examples": [
+              600
+            ],
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "job_attempt": {
+            "description": "The job attempt (1-based) that made the calls",
+            "examples": [
+              1
+            ],
+            "title": "Job Attempt",
+            "type": "integer"
+          },
+          "model_calls": {
+            "description": "Model calls made by this attempt",
+            "examples": [
+              2
+            ],
+            "title": "Model Calls",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "description": "Measured output tokens",
+            "examples": [
+              120
+            ],
+            "title": "Output Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_attempt",
+          "model_calls",
+          "input_tokens",
+          "output_tokens",
+          "estimated_input_tokens",
+          "duration_ms",
+          "cost_micros_by_currency"
+        ],
+        "title": "AttemptUsageReport",
+        "type": "object"
+      },
       "Body_attach_file_v1_namespaces__namespace__collections__collection__documents__document__files_post": {
         "properties": {
           "file": {
@@ -516,6 +593,360 @@
         "title": "FetchFileRequest",
         "type": "object"
       },
+      "GenericJobRequest": {
+        "additionalProperties": false,
+        "description": "The body when no pipeline is installed (every submission is then `unknown_pipeline`).",
+        "properties": {
+          "idempotency_key": {
+            "description": "Your own unique key for this request, unique across all your namespaces. Repeating the same request with the same key returns the original job instead of a new one",
+            "examples": [
+              "req-2026-11-17-001"
+            ],
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "input": {
+            "additionalProperties": true,
+            "description": "Pipeline input",
+            "examples": [
+              {}
+            ],
+            "title": "Input",
+            "type": "object"
+          },
+          "pipeline": {
+            "description": "Name of the pipeline to run",
+            "examples": [
+              "assessment"
+            ],
+            "title": "Pipeline",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pipeline",
+          "idempotency_key",
+          "input"
+        ],
+        "title": "GenericJobRequest",
+        "type": "object"
+      },
+      "JobAcceptedResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "description": "ID of the job; poll `GET .../jobs/{job_id}`",
+            "examples": [
+              "9f0f2f0e-3f5d-4c3b-8a53-1d1f6a2f3e22"
+            ],
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatusName",
+            "description": "Status of the job when this response was produced; on a repeated submission this is the original job's current status",
+            "examples": [
+              "queued"
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "JobAcceptedResponse",
+        "type": "object"
+      },
+      "JobErrorResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "Stable snake_case failure code",
+            "examples": [
+              "content_not_ready"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Structured, client-safe detail",
+            "examples": [
+              {
+                "reason": "no_indexed_documents"
+              }
+            ],
+            "title": "Data"
+          },
+          "message": {
+            "description": "Client-safe sentence",
+            "examples": [
+              "The selected content has not been indexed"
+            ],
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "JobErrorResponse",
+        "type": "object"
+      },
+      "JobResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "description": "Attempts started so far",
+            "examples": [
+              1
+            ],
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "created_at": {
+            "description": "When it was submitted (UTC)",
+            "examples": [
+              "2026-11-17T09:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobErrorResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the job failed once `failed`; otherwise null",
+            "examples": [
+              null
+            ]
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it ended (UTC); null while active",
+            "examples": [
+              "2026-11-17T09:00:40Z"
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "description": "ID of the job",
+            "examples": [
+              "9f0f2f0e-3f5d-4c3b-8a53-1d1f6a2f3e22"
+            ],
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pipeline's result once `succeeded`; otherwise null",
+            "examples": [
+              null
+            ],
+            "title": "Output"
+          },
+          "pipeline": {
+            "description": "Pipeline that runs the job",
+            "examples": [
+              "assessment"
+            ],
+            "title": "Pipeline",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start of the latest attempt (UTC)",
+            "examples": [
+              "2026-11-17T09:00:02Z"
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatusName",
+            "description": "`queued`, `running`, `succeeded` or `failed`",
+            "examples": [
+              "succeeded"
+            ]
+          },
+          "usage": {
+            "$ref": "#/components/schemas/JobUsageReport",
+            "description": "Model usage of every attempt so far, failed ones included",
+            "examples": [
+              {
+                "by_attempt": [],
+                "by_role": [],
+                "cost_micros_by_currency": {
+                  "USD": 1234
+                },
+                "duration_ms": 5400,
+                "estimated_input_tokens": 0,
+                "input_tokens": 1200,
+                "model_calls": 1,
+                "output_tokens": 340
+              }
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "pipeline",
+          "status",
+          "output",
+          "error",
+          "attempts",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "usage"
+        ],
+        "title": "JobResponse",
+        "type": "object"
+      },
+      "JobStatusName": {
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "JobUsageReport": {
+        "additionalProperties": false,
+        "description": "Usage of every attempt of the job, failed ones included (it is the true cost).",
+        "properties": {
+          "by_attempt": {
+            "description": "Breakdown per job attempt, oldest first; attempts without model calls are absent",
+            "examples": [
+              []
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AttemptUsageReport"
+            },
+            "title": "By Attempt",
+            "type": "array"
+          },
+          "by_role": {
+            "description": "Breakdown per model role and currency, across all attempts",
+            "examples": [
+              []
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RoleUsageReport"
+            },
+            "title": "By Role",
+            "type": "array"
+          },
+          "cost_micros_by_currency": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Estimated cost per currency, in millionths",
+            "examples": [
+              {
+                "USD": 1234
+              }
+            ],
+            "title": "Cost Micros By Currency",
+            "type": "object"
+          },
+          "duration_ms": {
+            "description": "Total call time in milliseconds",
+            "examples": [
+              5400
+            ],
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "estimated_input_tokens": {
+            "description": "Estimated input tokens of unmeasured calls",
+            "examples": [
+              0
+            ],
+            "title": "Estimated Input Tokens",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "description": "Measured input tokens, all roles",
+            "examples": [
+              1200
+            ],
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model_calls": {
+            "description": "Model calls made, all roles and attempts",
+            "examples": [
+              3
+            ],
+            "title": "Model Calls",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "description": "Measured output tokens, all roles",
+            "examples": [
+              340
+            ],
+            "title": "Output Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_calls",
+          "input_tokens",
+          "output_tokens",
+          "estimated_input_tokens",
+          "duration_ms",
+          "cost_micros_by_currency",
+          "by_attempt",
+          "by_role"
+        ],
+        "title": "JobUsageReport",
+        "type": "object"
+      },
       "JsonValue": {},
       "NamespaceResponse": {
         "additionalProperties": false,
@@ -618,6 +1049,102 @@
           "key"
         ],
         "title": "PathSegment",
+        "type": "object"
+      },
+      "RoleUsageReport": {
+        "additionalProperties": false,
+        "properties": {
+          "cost_micros": {
+            "description": "Estimated cost in millionths of `currency`, from measured tokens",
+            "examples": [
+              1234
+            ],
+            "title": "Cost Micros",
+            "type": "integer"
+          },
+          "currency": {
+            "description": "Currency of `cost_micros`",
+            "examples": [
+              "USD"
+            ],
+            "title": "Currency",
+            "type": "string"
+          },
+          "duration_ms": {
+            "description": "Total call time in milliseconds",
+            "examples": [
+              5400
+            ],
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "estimated_input_tokens": {
+            "description": "Estimated input tokens of calls the server did not measure; never part of `input_tokens` or the cost",
+            "examples": [
+              0
+            ],
+            "title": "Estimated Input Tokens",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "description": "Server-measured input tokens",
+            "examples": [
+              1200
+            ],
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model_calls": {
+            "description": "Model calls made, failed ones included",
+            "examples": [
+              3
+            ],
+            "title": "Model Calls",
+            "type": "integer"
+          },
+          "outcome_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Calls by outcome (`succeeded`, `timeout`, `rate_limited`, ...)",
+            "examples": [
+              {
+                "succeeded": 2,
+                "timeout": 1
+              }
+            ],
+            "title": "Outcome Counts",
+            "type": "object"
+          },
+          "output_tokens": {
+            "description": "Server-measured output tokens",
+            "examples": [
+              340
+            ],
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "role": {
+            "description": "Model role the calls used",
+            "examples": [
+              "generator"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "currency",
+          "model_calls",
+          "input_tokens",
+          "output_tokens",
+          "estimated_input_tokens",
+          "duration_ms",
+          "cost_micros",
+          "outcome_counts"
+        ],
+        "title": "RoleUsageReport",
         "type": "object"
       },
       "TopicListResponse": {
@@ -772,6 +1299,112 @@
       }
     },
     "/v1/namespaces/{namespace}": {
+      "delete": {
+        "description": "Starts the permanent deletion of the namespace: every collection, document, file, chunk, topic, job, webhook delivery and usage record it owns is removed, and so are its stored files. The deletion runs asynchronously and cannot be undone. The response carries no body and no status to poll: the namespace is treated as gone from this call on.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). Frozen namespaces can be deleted. Once the call returns, the namespace is `404` to every route, and new work for it is rejected; `PUT` on the same key answers `409 namespace_purging` until the deletion has finished, after which the key can be created again.\n\n**Side effects.** Queued jobs are cancelled and running jobs stop at their next step; no webhook is sent for them, and pending webhook deliveries are dropped.\n\n**Errors.** `404 namespace_not_found`, which a repeated delete also gets.",
+        "operationId": "delete_namespace_v1_namespaces__namespace__delete",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_not_found`: no such namespace for this client app (including namespaces of other client apps and namespaces being deleted)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete a namespace",
+        "tags": [
+          "namespaces"
+        ]
+      },
       "put": {
         "description": "Creates the namespace if it does not exist and otherwise returns it unchanged. Safe to repeat: it never changes the status of an existing namespace, so a frozen namespace stays frozen.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** Keys are scoped to your client app; the same key under another client app is a different namespace. The call takes no request body.\n\n**Side effects.** Inserts one namespace row on first call; none afterwards.\n\n**Errors.** `409 namespace_purging` while a previous namespace under this key is still being deleted; retry after the deletion finishes.",
         "operationId": "put_namespace_v1_namespaces__namespace__put",
@@ -844,6 +1477,25 @@
               }
             },
             "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -970,6 +1622,25 @@
               }
             },
             "description": "`validation_error`: a key or body field is missing, malformed, or not allowed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -1119,6 +1790,25 @@
             },
             "description": "`validation_error`: a key or body field is missing, malformed, or not allowed"
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1261,6 +1951,25 @@
               }
             },
             "description": "`validation_error`: a key or body field is missing, malformed, or not allowed (for example `null` for `content`, `path`, or `metadata`, or an unknown `content_type`)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -1419,6 +2128,25 @@
               }
             },
             "description": "`validation_error`: a key or body field is missing, malformed, or not allowed (for example `null` for `content`, `path`, or `metadata`, or an unknown `content_type`)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -1590,6 +2318,25 @@
             },
             "description": "`validation_error` (the `file` field is missing) or `empty_file` (the file has no bytes)"
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1614,7 +2361,7 @@
     },
     "/v1/namespaces/{namespace}/collections/{collection}/documents/{document}/files/fetch": {
       "post": {
-        "description": "Makes an HTTPS URL the document's content source, replacing the current one. Qumind downloads the file once, in the background, with the same parsers and size limit as an upload; this request only validates the URL and queues the download. The document must already exist (create it with `PUT` and no `content`). It becomes `pending` and the previously indexed version keeps being served until the new one is indexed. Posting the same URL again while its fetch is still pending queues nothing new.\n\n**Outcome.** `fetch_queued`. The `outcome` values are extensible: clients must tolerate values they do not know.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). Frozen namespaces still accept fetches; a namespace being deleted is `404`, like on any route.\n\n**Side effects.** Stores the URL on a pending source record and queues the fetch task after commit. The URL is never returned, logged, or put in an error; its query string is dropped once the file is stored. Nothing is downloaded during this request, so unreachable hosts are not reported here.\n\n**Failures that appear later.** If the download fails, the document becomes `failed` and `index_error.code` is `fetch_blocked` (the URL or a redirect resolved to a disallowed target), `fetch_failed` (with `data.reason` such as `http_status`, `too_many_redirects`, `invalid_redirect`, `content_encoding`, `tls_error`, `protocol_error`, or `dns_failed`, `connect_failed`, `connection_lost`, `timeout` after retries, and `data.http_status` when relevant), `file_too_large`, `empty_file`, or `unsupported_media_type`. Sending the same document `PUT` without `content` queues the fetch again.\n\n**Errors.** `400 malformed_request`, `401 invalid_api_key`, `404 namespace_not_found`, `collection_not_found` or `document_not_found`, `413 payload_too_large`, `422 validation_error` or `invalid_fetch_url`.",
+        "description": "Makes an HTTPS URL the document's content source, replacing the current one. Qumind downloads the file once, in the background, with the same parsers and size limit as an upload; this request only validates the URL and queues the download. The document must already exist (create it with `PUT` and no `content`). It becomes `pending` and the previously indexed version keeps being served until the new one is indexed. Posting the same URL again while its fetch is still pending queues nothing new.\n\n**Outcome.** `fetch_queued`. The `outcome` values are extensible: clients must tolerate values they do not know.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). Frozen namespaces still accept fetches; a namespace being deleted is `404`, like on any route.\n\n**Side effects.** Stores the URL on a pending source record and queues the fetch task after commit. The URL is never returned, logged, or put in an error; its query string is dropped once the file is stored. Nothing is downloaded during this request, so unreachable hosts are not reported here.\n\n**Failures that appear later.** If the download fails, the document becomes `failed` and `index_error.code` is `fetch_blocked` (the URL or a redirect resolved to a disallowed target), `fetch_failed` (with `data.reason` such as `http_status`, `too_many_redirects`, `invalid_redirect`, `content_encoding`, `tls_error`, `protocol_error`, or `dns_failed`, `connect_failed`, `connection_lost`, `timeout` after retries, and `data.http_status` when relevant), `file_too_large`, `empty_file`, or `unsupported_media_type`. Sending the same document `PUT` without `content` queues the fetch again.\n\n**Errors.** `400 malformed_request`, `401 invalid_api_key`, `404 namespace_not_found`, `collection_not_found` or `document_not_found`, `409 namespace_purging`, `413 payload_too_large`, `422 validation_error` or `invalid_fetch_url`.",
         "operationId": "fetch_file_v1_namespaces__namespace__collections__collection__documents__document__files_fetch_post",
         "parameters": [
           {
@@ -1720,6 +2467,16 @@
             },
             "description": "`namespace_not_found` (no such namespace for this client app, including other client apps' namespaces and namespaces being deleted), `collection_not_found`, or `document_not_found`"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_purging`: the namespace is being deleted; retry later"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -1739,6 +2496,25 @@
               }
             },
             "description": "`validation_error` (the `url` field is missing, over 2048 characters, or an unknown field was sent) or `invalid_fetch_url` (the URL can never be fetched: not HTTPS, has credentials, names a local or private address, or uses a port that is not allowed)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -1872,6 +2648,25 @@
               }
             },
             "description": "`validation_error`: a key in the path is malformed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -2043,6 +2838,25 @@
             },
             "description": "`validation_error` (`limit` outside 1 to 100, or a key is malformed) or `invalid_cursor` (the cursor was not issued by this API)"
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -2140,6 +2954,25 @@
             },
             "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -2159,6 +2992,296 @@
         "summary": "Freeze a namespace",
         "tags": [
           "namespaces"
+        ]
+      }
+    },
+    "/v1/namespaces/{namespace}/jobs": {
+      "post": {
+        "description": "Queues one run of a pipeline and returns its `job_id` at once; the work happens asynchronously. Poll `GET .../jobs/{job_id}`, or wait for the signed webhook when the client app has a webhook URL. The body is `{pipeline, idempotency_key, input}`; `input` follows the schema of the chosen pipeline. Installed pipelines: none installed.\n\n**Idempotency.** `idempotency_key` is unique across all of the client app's namespaces. Repeating the identical request (same namespace, pipeline, and input) returns the original job with `200` and queues nothing. The same key with a different request, or in another namespace, is `409 idempotency_key_conflict`.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). A frozen namespace rejects new jobs.\n\n**Side effects.** Stores a `queued` job and enqueues it. Readiness of the content is checked when the job runs, not here (`content_not_ready` then fails the job).\n\n**Errors.** `404 namespace_not_found` or `unknown_pipeline`, `409 namespace_frozen`, `idempotency_key_conflict` or `namespace_purging`, `422 invalid_job_input` or `validation_error`.",
+        "operationId": "submit_job_v1_namespaces__namespace__jobs_post",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericJobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAcceptedResponse"
+                }
+              }
+            },
+            "description": "A repeat of an identical request: the original job"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAcceptedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`malformed_request`: the request body is not parseable JSON"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_not_found` (no such namespace for this client app, including other client apps' namespaces and namespaces being deleted) or `unknown_pipeline` (no pipeline has that name)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_frozen` (the namespace rejects new jobs), `idempotency_key_conflict` (the key was used with a different request or in another namespace) or `namespace_purging`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_job_input` (the pipeline's `input` breaks its schema or a value limit) or `validation_error` (the envelope or the path is malformed)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit a job",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/v1/namespaces/{namespace}/jobs/{job_id}": {
+      "get": {
+        "description": "Returns the job's status, its `output` once `succeeded` or its `error` once `failed`, and the model usage of every attempt so far (failed attempts included) with a per-role breakdown.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). A job of another namespace is `404 job_not_found`. Frozen namespaces can be read.\n\n**Side effects.** None.\n\n**Errors.** `404 namespace_not_found` or `job_not_found`, `422 validation_error`.",
+        "operationId": "get_job_v1_namespaces__namespace__jobs__job_id__get",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`malformed_request`: the request body is not parseable JSON"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_not_found` (as for submission) or `job_not_found` (no such job in this namespace; a job of another namespace looks the same)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_error`: a key or the job ID in the path is malformed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get a job",
+        "tags": [
+          "jobs"
         ]
       }
     },
@@ -2235,6 +3358,25 @@
               }
             },
             "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {

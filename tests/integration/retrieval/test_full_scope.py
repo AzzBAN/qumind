@@ -11,7 +11,6 @@ from qumind.core.retrieval.budget import TokenBudget
 from qumind.core.retrieval.errors import ScopeTooLarge
 from qumind.core.retrieval.full_scope import FullScopeRetriever
 from qumind.core.retrieval.schemas import RetrievalScope, RetrievedContext
-from tests.integration.conftest import DbUrls
 from tests.integration.retrieval.rig import (
     DOCUMENTS,
     MODEL,
@@ -24,6 +23,7 @@ from tests.integration.retrieval.rig import (
     segment,
 )
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

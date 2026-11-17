@@ -12,9 +12,10 @@ from structlog.testing import capture_logs
 
 from qumind.api.app import create_app
 from qumind.core.auth.service import AuthService
-from qumind.core.config import TopicSettings
+from qumind.core.config import FetchSettings, TopicSettings
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
+from qumind.core.documents.deletion import DocumentDeletion
 from qumind.core.documents.repo import ChunkRepo
 from qumind.core.documents.schemas import NewChunk
 from qumind.core.documents.service import DocumentService
@@ -24,6 +25,7 @@ from qumind.core.ingestion.commands import DocumentCommands
 from qumind.core.ingestion.reads import CollectionReads
 from qumind.core.ingestion.tasks import FETCH_FILE_TASK, INDEX_DOCUMENT_TASK, index_job_id
 from qumind.core.jobs.queue import InMemoryTaskQueue
+from qumind.core.net import AddressPolicy
 from qumind.core.tenancy.commands import NamespaceCommands
 from qumind.core.topics.service import TopicService
 from tests.fakes.file_store import FakeFileStore
@@ -33,6 +35,7 @@ from tests.integration.api.conftest import (
     PEPPER,
     SeedApp,
     SeededApp,
+    job_wiring,
 )
 from tests.unit.api.conftest import make_settings
 
@@ -452,12 +455,13 @@ async def test_enqueue_failure_after_commit_keeps_data_and_logs_without_content(
     commands = DocumentCommands(
         app_db,
         DocumentService(
-            topics=TopicService(TopicSettings()),
             max_document_bytes=MAX_DOCUMENT_BYTES,
             max_file_bytes=MAX_FILE_BYTES,
             file_store=file_store,
+            fetch_policy=AddressPolicy.from_settings(FetchSettings()),
         ),
         failing_queue,
+        deletion=DocumentDeletion(file_store=file_store, topics=TopicService(TopicSettings())),
     )
     transport = httpx.ASGITransport(app=_app_with(app_db, commands))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -477,11 +481,15 @@ async def test_enqueue_failure_after_commit_keeps_data_and_logs_without_content(
 
 
 def _app_with(app_db: Database, commands: DocumentCommands) -> FastAPI:
+    queue = InMemoryTaskQueue()
+    jobs, registry = job_wiring(app_db, queue)
     return create_app(
         make_settings(),
         auth=AuthService(app_db.control_plane_session, PEPPER),
         readiness=[],
-        namespaces=NamespaceCommands(app_db),
+        namespaces=NamespaceCommands(app_db, queue=queue),
         documents=commands,
         reads=CollectionReads(app_db),
+        jobs=jobs,
+        pipelines=registry,
     )

@@ -1,7 +1,8 @@
 """``usage_event`` ledger row (spec §6.3, D20, D22; see migration 0003).
 
-One row per model call. ``document_id`` and (until migration 0008) ``job_id`` deliberately
-have no foreign key, so the ledger survives document deletes. Cost is an integer
+One row per model call. ``document_id`` deliberately has no foreign key, so the ledger
+survives document deletes; ``job_id`` has a composite ``(namespace_id, job_id)`` FK to
+``job`` (migration 0008, ``ON DELETE RESTRICT``). Cost is an integer
 (``cost_micros``), never a float or numeric.
 
 ``namespace_id`` is ON DELETE RESTRICT: purge (spec §6.13) deletes usage rows explicitly
@@ -19,6 +20,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Text,
@@ -101,6 +103,9 @@ class UsageEvent(UUIDPrimaryKeyMixin, Base):
         CheckConstraint(
             "collection_key IS NULL OR collection_key <> ''", name="collection_key_non_empty"
         ),
+        ForeignKeyConstraint(
+            ["namespace_id", "job_id"], ["job.namespace_id", "job.id"], ondelete="RESTRICT"
+        ),
         Index("ix_usage_event_namespace_id_job_id", "namespace_id", "job_id"),
         Index("ix_usage_event_namespace_id_document_id", "namespace_id", "document_id"),
     )
@@ -112,7 +117,7 @@ class UsageEvent(UUIDPrimaryKeyMixin, Base):
         _UsageSourceType(),
         nullable=False,
     )
-    # FK to job.id is added in migration 0008 (the job table does not exist yet).
+    # Composite FK (namespace_id, job_id) -> job (migration 0008, D20).
     job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     job_attempt: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # No FK: ledger semantics (D20). Keys are snapshots (D22).

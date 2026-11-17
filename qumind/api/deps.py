@@ -1,7 +1,8 @@
 """FastAPI dependencies and the Protocols the API layer depends on."""
 
 import uuid
-from typing import Annotated, Protocol
+from collections.abc import Mapping
+from typing import Annotated, Any, Protocol
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -16,6 +17,8 @@ from qumind.core.documents.schemas import (
     DocumentUpsertResult,
 )
 from qumind.core.ingestion.reads import CollectionStatusRead
+from qumind.core.jobs.operations import JobDetail
+from qumind.core.jobs.schemas import SubmitResult
 from qumind.core.tenancy.schemas import NamespaceRead
 from qumind.core.topics.listing import DEFAULT_PAGE_SIZE, TopicPage
 
@@ -44,6 +47,8 @@ class NamespaceOperations(Protocol):
     async def freeze(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead: ...
 
     async def unfreeze(self, client_app_id: uuid.UUID, external_key: str) -> NamespaceRead: ...
+
+    async def purge(self, client_app_id: uuid.UUID, external_key: str) -> None: ...
 
 
 class DocumentOperations(Protocol):
@@ -115,6 +120,29 @@ class CollectionReadOperations(Protocol):
         cursor: str | None = None,
         limit: int = DEFAULT_PAGE_SIZE,
     ) -> TopicPage: ...
+
+
+class JobApiOperations(Protocol):
+    """Satisfied by ``core.jobs.operations.JobOperations``."""
+
+    async def submit(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        *,
+        pipeline: str,
+        idempotency_key: str,
+        job_input: Mapping[str, Any],
+    ) -> SubmitResult: ...
+
+    async def get(
+        self, client_app_id: uuid.UUID, namespace_key: str, job_id: uuid.UUID
+    ) -> JobDetail: ...
+
+
+def get_jobs(request: Request) -> JobApiOperations:
+    operations: JobApiOperations = request.app.state.jobs
+    return operations
 
 
 def get_reads(request: Request) -> CollectionReadOperations:

@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
 from qumind.core.usage_types import AttemptOutcome
-from tests.integration.conftest import DbUrls, downgrade_base, upgrade_head
-from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
+from tests.integration.seeding import owner_engine, seed_client_app, seed_job, seed_namespace
+from tests.support.postgres import DbUrls, downgrade_base, upgrade_head
 
 pytestmark = pytest.mark.integration
 
@@ -26,11 +26,11 @@ INSERT = text(
 )
 
 
-def _job_row(ns: uuid.UUID, **over: Any) -> dict[str, Any]:
+def _job_row(ns: uuid.UUID, default_job_id: uuid.UUID, **over: Any) -> dict[str, Any]:
     row: dict[str, Any] = {
         "ns": ns,
         "source": "job",
-        "job_id": uuid.uuid4(),
+        "job_id": default_job_id,
         "job_attempt": 1,
         "document_id": None,
         "document_key": None,
@@ -62,9 +62,13 @@ def _indexing_row(ns: uuid.UUID, **over: Any) -> dict[str, Any]:
 async def world(migrated_db: DbUrls) -> dict[str, uuid.UUID]:
     async with owner_engine(migrated_db) as eng:
         app = await seed_client_app(eng, "a")
+        ns_a = await seed_namespace(eng, app, "a")
+        ns_b = await seed_namespace(eng, app, "b")
         return {
-            "ns_a": await seed_namespace(eng, app, "a"),
-            "ns_b": await seed_namespace(eng, app, "b"),
+            "ns_a": ns_a,
+            "ns_b": ns_b,
+            "job_a": await seed_job(eng, app, ns_a),
+            "job_b": await seed_job(eng, app, ns_b),
         }
 
 
@@ -85,7 +89,7 @@ async def test_usage_event_up_down_up(migrated_db: DbUrls) -> None:
 
 
 async def test_usage_event_rls_isolation(app_db: Database, world: dict[str, uuid.UUID]) -> None:
-    await _insert(app_db, world["ns_a"], _job_row(world["ns_a"]))
+    await _insert(app_db, world["ns_a"], _job_row(world["ns_a"], world["job_a"]))
     await _insert(app_db, world["ns_b"], _indexing_row(world["ns_b"]))
     count = text("SELECT count(*) FROM usage_event")
 
@@ -103,13 +107,13 @@ async def test_insert_for_other_namespace_rejected_by_rls(
     app_db: Database, world: dict[str, uuid.UUID]
 ) -> None:
     with pytest.raises(DBAPIError):
-        await _insert(app_db, world["ns_a"], _job_row(world["ns_b"]))
+        await _insert(app_db, world["ns_a"], _job_row(world["ns_b"], world["job_b"]))
 
 
 async def test_app_role_cannot_update_or_delete_usage_events(
     app_db: Database, world: dict[str, uuid.UUID]
 ) -> None:
-    await _insert(app_db, world["ns_a"], _job_row(world["ns_a"]))
+    await _insert(app_db, world["ns_a"], _job_row(world["ns_a"], world["job_a"]))
 
     for sql in ("UPDATE usage_event SET cost_micros = 0", "DELETE FROM usage_event"):
         with pytest.raises(ProgrammingError):
@@ -134,7 +138,7 @@ async def test_valid_job_and_indexing_rows_accepted(
     app_db: Database, world: dict[str, uuid.UUID]
 ) -> None:
     ns = world["ns_a"]
-    await _insert(app_db, ns, _job_row(ns))
+    await _insert(app_db, ns, _job_row(ns, world["job_a"]))
     await _insert(app_db, ns, _indexing_row(ns))
 
 
@@ -171,7 +175,9 @@ async def test_check_rejects_inconsistent_rows(
     app_db: Database, world: dict[str, uuid.UUID], kind: str, override: dict[str, Any]
 ) -> None:
     ns = world["ns_a"]
-    row = (_job_row if kind == "job" else _indexing_row)(ns, **override)
+    row = (
+        _job_row(ns, world["job_a"], **override) if kind == "job" else _indexing_row(ns, **override)
+    )
 
     with pytest.raises(IntegrityError):
         await _insert(app_db, ns, row)
@@ -194,8 +200,8 @@ async def test_document_id_has_no_foreign_key(migrated_db: DbUrls) -> None:
             .scalars()
             .all()
         )
-    # Only namespace_id has a FK (job_id's FK arrives in migration 0008).
-    assert fks == ["namespace_id"]
+    # namespace_id, plus job_id in the composite (namespace_id, job_id) FK from migration 0008.
+    assert fks == ["job_id", "namespace_id", "namespace_id"]
 
 
 async def _owner_delete_namespace(eng: AsyncEngine, ns: uuid.UUID) -> None:
@@ -214,7 +220,7 @@ async def test_namespace_delete_blocked_while_usage_rows_exist(
     migrated_db: DbUrls, app_db: Database, world: dict[str, uuid.UUID]
 ) -> None:
     ns = world["ns_a"]
-    await _insert(app_db, ns, _job_row(ns))
+    await _insert(app_db, ns, _job_row(ns, world["job_a"]))
 
     async with owner_engine(migrated_db) as eng:
         with pytest.raises(IntegrityError):
@@ -225,6 +231,7 @@ async def test_namespace_delete_blocked_while_usage_rows_exist(
                 text("SELECT set_config('app.namespace_id', :ns, true)"), {"ns": str(ns)}
             )
             await conn.execute(text("DELETE FROM usage_event"))
+            await conn.execute(text("DELETE FROM job"))
         await _owner_delete_namespace(eng, ns)
         async with eng.begin() as conn:
             await conn.execute(
@@ -252,7 +259,9 @@ async def test_check_rejects_invalid_attempt_and_empty_keys(
     app_db: Database, world: dict[str, uuid.UUID], kind: str, override: dict[str, Any]
 ) -> None:
     ns = world["ns_a"]
-    row = (_job_row if kind == "job" else _indexing_row)(ns, **override)
+    row = (
+        _job_row(ns, world["job_a"], **override) if kind == "job" else _indexing_row(ns, **override)
+    )
 
     with pytest.raises(IntegrityError):
         await _insert(app_db, ns, row)
@@ -301,7 +310,7 @@ async def test_every_attempt_outcome_is_accepted(
 ) -> None:
     ns = world["ns_a"]
 
-    await _insert(app_db, ns, _job_row(ns, outcome=outcome))
+    await _insert(app_db, ns, _job_row(ns, world["job_a"], outcome=outcome))
 
 
 async def test_outcome_check_matches_attempt_outcome_enum(migrated_db: DbUrls) -> None:
@@ -320,7 +329,7 @@ async def test_unknown_outcome_rejected(app_db: Database, world: dict[str, uuid.
     ns = world["ns_a"]
 
     with pytest.raises(IntegrityError):
-        await _insert(app_db, ns, _job_row(ns, outcome="exploded"))
+        await _insert(app_db, ns, _job_row(ns, world["job_a"], outcome="exploded"))
 
 
 async def test_estimate_accepted_when_server_usage_absent(
@@ -328,7 +337,9 @@ async def test_estimate_accepted_when_server_usage_absent(
 ) -> None:
     ns = world["ns_a"]
 
-    await _insert(app_db, ns, _job_row(ns, has_server_usage=False, estimated_input_tokens=120))
+    await _insert(
+        app_db, ns, _job_row(ns, world["job_a"], has_server_usage=False, estimated_input_tokens=120)
+    )
 
 
 async def test_estimate_rejected_when_server_usage_present(
@@ -337,14 +348,22 @@ async def test_estimate_rejected_when_server_usage_present(
     ns = world["ns_a"]
 
     with pytest.raises(IntegrityError):
-        await _insert(app_db, ns, _job_row(ns, has_server_usage=True, estimated_input_tokens=120))
+        await _insert(
+            app_db,
+            ns,
+            _job_row(ns, world["job_a"], has_server_usage=True, estimated_input_tokens=120),
+        )
 
 
 async def test_negative_estimate_rejected(app_db: Database, world: dict[str, uuid.UUID]) -> None:
     ns = world["ns_a"]
 
     with pytest.raises(IntegrityError):
-        await _insert(app_db, ns, _job_row(ns, has_server_usage=False, estimated_input_tokens=-1))
+        await _insert(
+            app_db,
+            ns,
+            _job_row(ns, world["job_a"], has_server_usage=False, estimated_input_tokens=-1),
+        )
 
 
 @pytest.mark.parametrize("column", ["outcome", "has_server_usage"])
@@ -354,4 +373,4 @@ async def test_missing_required_attempt_columns_rejected(
     ns = world["ns_a"]
 
     with pytest.raises(IntegrityError):
-        await _insert(app_db, ns, _job_row(ns, **{column: None}))
+        await _insert(app_db, ns, _job_row(ns, world["job_a"], **{column: None}))

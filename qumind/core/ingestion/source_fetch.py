@@ -17,7 +17,8 @@ transaction is open while the network is used:
 
 Failures: a permanent one (blocked URL, bad status, too large, empty, unsupported type) parks
 the row ``failed`` and the document ``failed`` with a client-safe ``index_error`` at once; a
-transient one propagates for the queue to retry until ``is_final_attempt``, then parks as
+transient one (a download failure or an object-store write failure, reported as
+``FetchTransient``) propagates for the queue to retry until ``is_final_attempt``, then parks as
 ``fetch_failed``. The previously indexed version keeps serving throughout. Parking only
 happens while the row is still current. A purging namespace aborts every phase
 (``NamespacePurging``). The URL may carry a signature: it is never logged, returned, or put in
@@ -34,7 +35,7 @@ from typing import Any, Final, Protocol
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qumind.core.db.rls import RlsContext
-from qumind.core.documents.errors import EmptyFile, FileTooLarge
+from qumind.core.documents.errors import EmptyFile, FileStoreWriteFailed, FileTooLarge
 from qumind.core.documents.models import Document, DocumentFile, DocumentFileStatus
 from qumind.core.documents.repo import DocumentFileRepo, DocumentRepo
 from qumind.core.documents.schemas import DocumentChanges
@@ -43,6 +44,7 @@ from qumind.core.errors import QumindError
 from qumind.core.ingestion.errors import (
     FetchBlocked,
     FetchFailed,
+    FetchReason,
     FetchTransient,
     UnsupportedMediaType,
     index_error_payload,
@@ -188,7 +190,32 @@ class SourceFetchService:
                 raise
             final = FetchFailed(error.reason, http_status=error.http_status)
             return await self._park(namespace_id, claim, file_id, final)
-        return await self._store(namespace_id, claim, file_id, fetched)
+        try:
+            return await self._store(namespace_id, claim, file_id, fetched)
+        except FileStoreWriteFailed as error:
+            # The file store failed inside the swap (nothing was committed). Retry until the
+            # final attempt, then park generically so the row cannot stay ``pending`` (C2).
+            if not is_final_attempt:
+                raise FetchTransient(FetchReason.STORAGE_FAILED) from error
+            _log.warning(
+                "fetch_store_failed",
+                namespace_id=str(namespace_id),
+                file_id=str(file_id),
+                error_type=type(error).__name__,
+            )
+            failed = FetchFailed(FetchReason.STORAGE_FAILED)
+            return await self._park(namespace_id, claim, file_id, failed)
+
+    async def expire_fetch(self, namespace_id: uuid.UUID, file_id: uuid.UUID) -> FetchResult:
+        """Park a fetch that stayed ``pending`` past the sweeper's expiry age (C3).
+
+        Same locked park step as a permanent failure, so a fetch that finished, was superseded,
+        or was deleted meanwhile is left alone.
+        """
+        claim = await self._claim(namespace_id, file_id)
+        if isinstance(claim, FetchResult):
+            return claim
+        return await self._park(namespace_id, claim, file_id, FetchFailed(FetchReason.EXPIRED))
 
     async def _claim(self, namespace_id: uuid.UUID, file_id: uuid.UUID) -> _Claim | FetchResult:
         async with self._db.unit_of_work(RlsContext(namespace_id=namespace_id)) as session:

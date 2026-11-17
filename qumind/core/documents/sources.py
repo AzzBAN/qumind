@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from qumind.core.documents.errors import InvalidFetchUrl
+from qumind.core.documents.errors import FileStoreWriteFailed, InvalidFetchUrl
 from qumind.core.documents.hashing import hash_bytes
 from qumind.core.documents.models import (
     Document,
@@ -144,13 +144,17 @@ class ContentSources:
 
         Returns the content hash. The caller holds the document and row locks and has checked
         that the row is still current and ``pending``, so a purge or a delete cannot orphan
-        the object outside a deleted prefix. The stored URL loses its query string (O19).
+        the object outside a deleted prefix. The stored URL loses its query string (O19). A store
+        write failure raises ``FileStoreWriteFailed`` (the only I/O error mapped here).
         """
         if file.source_url is None:
             msg = "a fetch row has no source_url"
             raise RuntimeError(msg)
         content_hash = hash_bytes(data)
-        await self._file_store.put(file.storage_key, data)
+        try:
+            await self._file_store.put(file.storage_key, data)
+        except OSError as error:
+            raise FileStoreWriteFailed from error
         stored = await self._files.mark_stored(
             session,
             namespace_id,

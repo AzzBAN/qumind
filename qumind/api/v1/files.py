@@ -146,14 +146,15 @@ class FetchFileRequest(BaseModel):
         "or `unsupported_media_type`. Sending the same document `PUT` without `content` queues "
         "the fetch again.\n\n"
         "**Errors.** `400 malformed_request`, `401 invalid_api_key`, `404 namespace_not_found`, "
-        "`collection_not_found` or `document_not_found`, `413 payload_too_large`, "
-        "`422 validation_error` or `invalid_fetch_url`."
+        "`collection_not_found` or `document_not_found`, `409 namespace_purging`, "
+        "`413 payload_too_large`, `422 validation_error` or `invalid_fetch_url`."
     ),
     response_model=DocumentPutResponse,
     responses={
         400: BAD_REQUEST,
         401: UNAUTHORIZED,
         404: _NOT_FOUND,
+        409: _PURGING,
         413: TOO_LARGE,
         422: _INVALID_FETCH,
         500: INTERNAL,

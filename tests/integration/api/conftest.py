@@ -1,8 +1,9 @@
 """Real-DB API harness: the ASGI app wired to the non-owner runtime role."""
 
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 import pytest
@@ -12,17 +13,27 @@ from pydantic import SecretStr
 from qumind.api.app import create_app
 from qumind.core.auth.keys import generate_key
 from qumind.core.auth.service import AuthService
-from qumind.core.config import TopicSettings
+from qumind.core.config import FetchSettings, TopicSettings
 from qumind.core.db.session import Database
+from qumind.core.documents.deletion import DocumentDeletion
 from qumind.core.documents.service import DocumentService
 from qumind.core.ingestion.commands import DocumentCommands
 from qumind.core.ingestion.reads import CollectionReads
+from qumind.core.ingestion.tasks import TaskEnqueuer
+from qumind.core.jobs.commands import JobCommands
+from qumind.core.jobs.operations import JobOperations
+from qumind.core.jobs.pipeline import PipelineContext, PipelineRegistration
 from qumind.core.jobs.queue import InMemoryTaskQueue
+from qumind.core.jobs.registry import PipelineRegistry
+from qumind.core.jobs.service import JobService
+from qumind.core.metering.service import MeteringService
+from qumind.core.net import AddressPolicy
 from qumind.core.tenancy.commands import NamespaceCommands
 from qumind.core.topics.service import TopicService
+from tests.fakes.echo_pipeline import ECHO_PIPELINE
 from tests.fakes.file_store import FakeFileStore
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine, seed_api_key, seed_client_app
+from tests.support.postgres import DbUrls
 from tests.unit.api.conftest import make_settings
 
 PEPPER = SecretStr("integration-pepper")
@@ -69,38 +80,70 @@ def commands(
     return DocumentCommands(
         app_db,
         DocumentService(
-            topics=TopicService(TopicSettings()),
             max_document_bytes=MAX_DOCUMENT_BYTES,
             max_file_bytes=MAX_FILE_BYTES,
             file_store=file_store,
+            fetch_policy=AddressPolicy.from_settings(FetchSettings()),
         ),
         queue,
+        deletion=DocumentDeletion(file_store=file_store, topics=TopicService(TopicSettings())),
     )
 
 
-def _build_app(app_db: Database, commands: DocumentCommands) -> FastAPI:
+def _no_prevalidate_context(namespace_id: uuid.UUID) -> PipelineContext:
+    msg = "the echo pipeline declares no prevalidate"
+    raise AssertionError(msg)
+
+
+def job_wiring(
+    app_db: Database,
+    queue: TaskEnqueuer,
+    registrations: Sequence[PipelineRegistration[Any, Any]] = (ECHO_PIPELINE,),
+) -> tuple[JobOperations, PipelineRegistry]:
+    """Real job use cases over the test database; only ``registrations`` (echo) are known."""
+    registry = PipelineRegistry()
+    for registration in registrations:
+        registry.register(registration)
+    service = JobService(app_db, registry, context_factory=_no_prevalidate_context)
+    metering = MeteringService(app_db, {}, "USD")
+    return JobOperations(app_db, JobCommands(service, queue), metering), registry
+
+
+def build_app(
+    app_db: Database,
+    commands: DocumentCommands,
+    queue: TaskEnqueuer,
+    registrations: Sequence[PipelineRegistration[Any, Any]] = (ECHO_PIPELINE,),
+) -> FastAPI:
+    jobs, registry = job_wiring(app_db, queue, registrations)
     return create_app(
         make_settings(),
         auth=AuthService(app_db.control_plane_session, PEPPER),
         readiness=[],
-        namespaces=NamespaceCommands(app_db),
+        namespaces=NamespaceCommands(app_db, queue=queue),
         documents=commands,
         reads=CollectionReads(app_db),
+        jobs=jobs,
+        pipelines=registry,
     )
 
 
 @pytest.fixture
-async def api(app_db: Database, commands: DocumentCommands) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=_build_app(app_db, commands))
+async def api(
+    app_db: Database, commands: DocumentCommands, queue: InMemoryTaskQueue
+) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=build_app(app_db, commands, queue))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
 
 
 @pytest.fixture
 async def api_no_raise(
-    app_db: Database, commands: DocumentCommands
+    app_db: Database, commands: DocumentCommands, queue: InMemoryTaskQueue
 ) -> AsyncIterator[httpx.AsyncClient]:
     """Like ``api`` but unhandled server errors come back as 500 responses."""
-    transport = httpx.ASGITransport(app=_build_app(app_db, commands), raise_app_exceptions=False)
+    transport = httpx.ASGITransport(
+        app=build_app(app_db, commands, queue), raise_app_exceptions=False
+    )
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client

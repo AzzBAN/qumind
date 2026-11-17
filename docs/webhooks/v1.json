@@ -1,0 +1,389 @@
+{
+  "$defs": {
+    "AttemptUsageReport": {
+      "properties": {
+        "cost_micros_by_currency": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Estimated cost of this attempt per currency, in millionths",
+          "examples": [
+            {
+              "USD": 600
+            }
+          ],
+          "title": "Cost Micros By Currency",
+          "type": "object"
+        },
+        "duration_ms": {
+          "description": "Total call time in milliseconds",
+          "examples": [
+            2400
+          ],
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "estimated_input_tokens": {
+          "description": "Estimated input tokens of unmeasured calls",
+          "examples": [
+            0
+          ],
+          "title": "Estimated Input Tokens",
+          "type": "integer"
+        },
+        "input_tokens": {
+          "description": "Measured input tokens",
+          "examples": [
+            600
+          ],
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "job_attempt": {
+          "description": "The job attempt (1-based) that made the calls",
+          "examples": [
+            1
+          ],
+          "title": "Job Attempt",
+          "type": "integer"
+        },
+        "model_calls": {
+          "description": "Model calls made by this attempt",
+          "examples": [
+            2
+          ],
+          "title": "Model Calls",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "description": "Measured output tokens",
+          "examples": [
+            120
+          ],
+          "title": "Output Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_attempt",
+        "model_calls",
+        "input_tokens",
+        "output_tokens",
+        "estimated_input_tokens",
+        "duration_ms",
+        "cost_micros_by_currency"
+      ],
+      "title": "AttemptUsageReport",
+      "type": "object"
+    },
+    "JobUsageReport": {
+      "description": "Usage of every attempt of the job, failed ones included (it is the true cost).",
+      "properties": {
+        "by_attempt": {
+          "description": "Breakdown per job attempt, oldest first; attempts without model calls are absent",
+          "examples": [
+            []
+          ],
+          "items": {
+            "$ref": "#/$defs/AttemptUsageReport"
+          },
+          "title": "By Attempt",
+          "type": "array"
+        },
+        "by_role": {
+          "description": "Breakdown per model role and currency, across all attempts",
+          "examples": [
+            []
+          ],
+          "items": {
+            "$ref": "#/$defs/RoleUsageReport"
+          },
+          "title": "By Role",
+          "type": "array"
+        },
+        "cost_micros_by_currency": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Estimated cost per currency, in millionths",
+          "examples": [
+            {
+              "USD": 1234
+            }
+          ],
+          "title": "Cost Micros By Currency",
+          "type": "object"
+        },
+        "duration_ms": {
+          "description": "Total call time in milliseconds",
+          "examples": [
+            5400
+          ],
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "estimated_input_tokens": {
+          "description": "Estimated input tokens of unmeasured calls",
+          "examples": [
+            0
+          ],
+          "title": "Estimated Input Tokens",
+          "type": "integer"
+        },
+        "input_tokens": {
+          "description": "Measured input tokens, all roles",
+          "examples": [
+            1200
+          ],
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "model_calls": {
+          "description": "Model calls made, all roles and attempts",
+          "examples": [
+            3
+          ],
+          "title": "Model Calls",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "description": "Measured output tokens, all roles",
+          "examples": [
+            340
+          ],
+          "title": "Output Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model_calls",
+        "input_tokens",
+        "output_tokens",
+        "estimated_input_tokens",
+        "duration_ms",
+        "cost_micros_by_currency",
+        "by_attempt",
+        "by_role"
+      ],
+      "title": "JobUsageReport",
+      "type": "object"
+    },
+    "RoleUsageReport": {
+      "properties": {
+        "cost_micros": {
+          "description": "Estimated cost in millionths of `currency`, from measured tokens",
+          "examples": [
+            1234
+          ],
+          "title": "Cost Micros",
+          "type": "integer"
+        },
+        "currency": {
+          "description": "Currency of `cost_micros`",
+          "examples": [
+            "USD"
+          ],
+          "title": "Currency",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Total call time in milliseconds",
+          "examples": [
+            5400
+          ],
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "estimated_input_tokens": {
+          "description": "Estimated input tokens of calls the server did not measure; never part of `input_tokens` or the cost",
+          "examples": [
+            0
+          ],
+          "title": "Estimated Input Tokens",
+          "type": "integer"
+        },
+        "input_tokens": {
+          "description": "Server-measured input tokens",
+          "examples": [
+            1200
+          ],
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "model_calls": {
+          "description": "Model calls made, failed ones included",
+          "examples": [
+            3
+          ],
+          "title": "Model Calls",
+          "type": "integer"
+        },
+        "outcome_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Calls by outcome (`succeeded`, `timeout`, `rate_limited`, ...)",
+          "examples": [
+            {
+              "succeeded": 2,
+              "timeout": 1
+            }
+          ],
+          "title": "Outcome Counts",
+          "type": "object"
+        },
+        "output_tokens": {
+          "description": "Server-measured output tokens",
+          "examples": [
+            340
+          ],
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "role": {
+          "description": "Model role the calls used",
+          "examples": [
+            "generator"
+          ],
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "currency",
+        "model_calls",
+        "input_tokens",
+        "output_tokens",
+        "estimated_input_tokens",
+        "duration_ms",
+        "cost_micros",
+        "outcome_counts"
+      ],
+      "title": "RoleUsageReport",
+      "type": "object"
+    }
+  },
+  "$id": "https://qumind.invalid/webhooks/v1.json",
+  "description": "Sent once a job reaches `succeeded` or `failed`. Delivery is at least once.",
+  "properties": {
+    "delivery_id": {
+      "description": "Stable across retries of one delivery; dedupe on this or `job_id`",
+      "examples": [
+        "3f1c9b52-0d3e-4a57-9a53-8f1d0a0b6c11"
+      ],
+      "format": "uuid",
+      "title": "Delivery Id",
+      "type": "string"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`{code, message, data?}`; set when `status` is `failed`, otherwise null",
+      "title": "Error"
+    },
+    "event": {
+      "const": "job.completed",
+      "description": "Event name; the same for both terminal statuses",
+      "examples": [
+        "job.completed"
+      ],
+      "title": "Event",
+      "type": "string"
+    },
+    "job_id": {
+      "description": "The job that finished",
+      "examples": [
+        "7d4e2a10-5b6c-4f3a-8d2e-1c9b0a7e4f22"
+      ],
+      "format": "uuid",
+      "title": "Job Id",
+      "type": "string"
+    },
+    "namespace": {
+      "description": "External key of the job's namespace",
+      "examples": [
+        "org-42"
+      ],
+      "title": "Namespace",
+      "type": "string"
+    },
+    "occurred_at": {
+      "description": "When the job finished (ISO 8601, UTC)",
+      "examples": [
+        "2026-11-15T10:00:00Z"
+      ],
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+    },
+    "output": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Pipeline output; set when `status` is `succeeded`, otherwise null",
+      "title": "Output"
+    },
+    "pipeline": {
+      "description": "Pipeline that ran",
+      "examples": [
+        "assessment"
+      ],
+      "title": "Pipeline",
+      "type": "string"
+    },
+    "status": {
+      "description": "Terminal job status",
+      "enum": [
+        "succeeded",
+        "failed"
+      ],
+      "examples": [
+        "succeeded"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "usage": {
+      "$ref": "#/$defs/JobUsageReport",
+      "description": "Model usage of every attempt, failed ones included"
+    },
+    "version": {
+      "const": 1,
+      "description": "Payload version",
+      "examples": [
+        1
+      ],
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "event",
+    "version",
+    "delivery_id",
+    "job_id",
+    "namespace",
+    "pipeline",
+    "status",
+    "output",
+    "error",
+    "usage",
+    "occurred_at"
+  ],
+  "title": "WebhookPayloadV1",
+  "type": "object"
+}

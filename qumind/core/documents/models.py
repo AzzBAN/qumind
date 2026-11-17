@@ -106,6 +106,12 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("status IN ('pending', 'indexed', 'failed')", name="status_valid"),
         CheckConstraint("jsonb_typeof(path) = 'array'", name="path_is_array"),
         Index("ix_document_namespace_id_collection_id", "namespace_id", "collection_id"),
+        # Migration 0008: stale-pending sweeper scan.
+        Index(
+            "ix_document_updated_at_pending",
+            "updated_at",
+            postgresql_where=text("status = 'pending'"),
+        ),
     )
 
     namespace_id: Mapped[uuid.UUID] = _namespace_fk()
@@ -174,6 +180,15 @@ class DocumentFile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "document_id",
             unique=True,
             postgresql_where=text("superseded_at IS NULL"),
+        ),
+        # C3 (migration 0008): stale-fetch sweeper scan.
+        Index(
+            "ix_document_file_stale_fetch",
+            "namespace_id",
+            "updated_at",
+            postgresql_where=text(
+                "status = 'pending' AND superseded_at IS NULL AND origin = 'fetch'"
+            ),
         ),
     )
 

@@ -3,10 +3,11 @@
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from evals.database import DatabaseProvider, ephemeral_postgres
 from evals.errors import EvalError
 from evals.metrics import round_metric
 from evals.schema import EvalReport, Measurement, MetricSpec, ModelsMode, RunInfo
@@ -16,10 +17,15 @@ _MS_PER_SECOND = 1000
 
 @dataclass(frozen=True, slots=True)
 class SuiteContext:
-    """What every suite receives. Model-backed suites (P1-47) will read ``models`` here."""
+    """What every suite receives.
+
+    ``models`` selects the model backend (``fake`` or ``local``). ``database`` provides the
+    throwaway database model-backed parts index into (default: an ephemeral container).
+    """
 
     models: ModelsMode
     data_dir: Path
+    database: DatabaseProvider = field(default=ephemeral_postgres)
 
 
 type SuiteRun = Callable[[SuiteContext], Awaitable[Sequence[Measurement]]]

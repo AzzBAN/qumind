@@ -65,9 +65,23 @@ class RoleUsageSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class AttemptUsageSummary:
+    """All model calls made by one job attempt (``job_attempt`` is 1-based), D12."""
+
+    job_attempt: int
+    model_calls: int
+    input_tokens: int
+    output_tokens: int
+    estimated_input_tokens: int
+    duration_ms: int
+    cost_micros_by_currency: dict[str, int]
+
+
+@dataclass(frozen=True, slots=True)
 class JobUsageSummary:
     job_id: uuid.UUID
     by_role: tuple[RoleUsageSummary, ...]
+    by_attempt: tuple[AttemptUsageSummary, ...] = ()
 
     @property
     def attempts(self) -> int:

@@ -8,9 +8,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from qumind.core.config import TopicSettings
+from qumind.core.config import FetchSettings, TopicSettings
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
+from qumind.core.documents.deletion import DocumentDeletion
 from qumind.core.documents.errors import CollectionNotFound, DocumentNotFound
 from qumind.core.documents.models import DocumentFileOrigin, DocumentStatus
 from qumind.core.documents.repo import (
@@ -27,26 +28,28 @@ from qumind.core.documents.schemas import (
 )
 from qumind.core.documents.service import DocumentService
 from qumind.core.documents.storage import storage_prefix
+from qumind.core.net import AddressPolicy
 from qumind.core.tenancy.errors import NamespacePurging
 from qumind.core.topics.service import TopicService
 from tests.fakes.file_store import FakeFileStore
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import (
     owner_engine,
     seed_client_app,
     seed_namespace,
     set_namespace_status,
 )
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 
 STORE = FakeFileStore()
 SVC = DocumentService(
-    topics=TopicService(TopicSettings()),
     max_document_bytes=1000,
     max_file_bytes=1000,
     file_store=STORE,
+    fetch_policy=AddressPolicy.from_settings(FetchSettings()),
 )
+DELETION = DocumentDeletion(file_store=STORE, topics=TopicService(TopicSettings()))
 COLLECTIONS = CollectionRepo()
 DOCUMENTS = DocumentRepo()
 DELETIONS = StorageDeletionRepo()
@@ -164,7 +167,7 @@ async def test_delete_collection_hard_deletes_documents_and_files(
     async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
         collection = await COLLECTIONS.get_by_key(s, world.ns_a, "c")
         assert collection is not None
-        deletion = await SVC.delete_collection(s, world.app, world.ns_a, "c")
+        deletion = await DELETION.delete_collection(s, world.app, world.ns_a, "c")
 
     assert deletion.storage_prefix == storage_prefix(world.app, world.ns_a, collection.id)
     assert [await _count(app_db, world.ns_a, t) for t in ("collection", "document")] == [0, 0]
@@ -182,7 +185,7 @@ async def test_delete_writes_storage_deletion_in_same_transaction(
 
     async def delete_then_fail() -> None:
         async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
-            await SVC.delete_document(s, world.app, world.ns_a, "c", "d")
+            await DELETION.delete_document(s, world.app, world.ns_a, "c", "d")
             raise Boom  # rolls back both the delete and the outbox row
 
     with pytest.raises(Boom):
@@ -192,7 +195,7 @@ async def test_delete_writes_storage_deletion_in_same_transaction(
     assert await _count(app_db, world.ns_a, "storage_deletion") == 0
 
     async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
-        await SVC.delete_document(s, world.app, world.ns_a, "c", "d")
+        await DELETION.delete_document(s, world.app, world.ns_a, "c", "d")
 
     assert await _count(app_db, world.ns_a, "document") == 0
     assert await _count(app_db, world.ns_a, "storage_deletion") == 1
@@ -214,7 +217,7 @@ async def test_delete_keeps_usage_events(app_db: Database, world: World) -> None
         )
 
     async with app_db.unit_of_work(world.ctx(world.ns_a)) as s:
-        await SVC.delete_collection(s, world.app, world.ns_a, "c")
+        await DELETION.delete_collection(s, world.app, world.ns_a, "c")
 
     assert await _count(app_db, world.ns_a, "document") == 0
     assert await _count(app_db, world.ns_a, "usage_event") == 1
@@ -240,7 +243,7 @@ async def test_missing_collection_and_document_are_not_found(
             )
         await SVC.upsert_collection(s, world.ns_a, "c", CollectionUpsert())
         with pytest.raises(DocumentNotFound):
-            await SVC.delete_document(s, world.app, world.ns_a, "c", "nope")
+            await DELETION.delete_document(s, world.app, world.ns_a, "c", "nope")
 
 
 async def test_concurrent_creates_of_same_document_both_succeed(

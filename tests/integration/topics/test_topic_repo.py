@@ -15,7 +15,6 @@ from qumind.core.db.session import Database
 from qumind.core.topics.errors import TopicNotFound
 from qumind.core.topics.repo import TopicRepo
 from qumind.core.topics.service import TopicService
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
 from tests.integration.topics.rig import (
     MODEL,
@@ -32,6 +31,7 @@ from tests.integration.topics.rig import (
     topic_rows,
     topics,
 )
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

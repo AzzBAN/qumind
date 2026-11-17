@@ -52,7 +52,7 @@ from qumind.core.llm.schemas import (
 from qumind.core.llm.tokens import TokenEstimator, estimate_tokens
 from qumind.core.llm.transport import AttemptError, ModelTransport
 from qumind.core.llm.usage import UsageRecorder
-from qumind.core.observability import get_logger
+from qumind.core.observability import get_logger, span
 from qumind.core.usage_types import AttemptOutcome, ModelCallUsage, ModelOperation
 
 type Sleep = Callable[[float], Awaitable[None]]
@@ -219,10 +219,16 @@ class ModelGateway:
         )
         attempt_number = 0
         try:
-            async for attempt in retrying:
-                with attempt:
-                    attempt_number = attempt.retry_state.attempt_number
-                    return await self._attempt(call, attempt_number)
+            with span(
+                "model.call",
+                role=call.role.value,
+                model=call.settings.model,
+                operation=str(call.operation),
+            ):
+                async for attempt in retrying:
+                    with attempt:
+                        attempt_number = attempt.retry_state.attempt_number
+                        return await self._attempt(call, attempt_number)
         except AttemptError as failure:
             raise _domain_error(call.role, failure, attempt_number) from failure
         msg = "tenacity stopped without a result or an exception"  # pragma: no cover

@@ -5,6 +5,7 @@ from collections.abc import Iterable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from qumind.core.observability import span
 from qumind.core.retrieval.budget import TokenBudget
 from qumind.core.retrieval.coverage import CoverageRetriever
 from qumind.core.retrieval.errors import ScopeTooLarge
@@ -30,9 +31,12 @@ async def plan_scope_retrieval(
     metadata names the strategy that ran. A collection outside the namespace raises
     ``CollectionNotFound`` from either strategy.
     """
-    try:
-        return await (full_scope or FullScopeRetriever()).retrieve(session, scope, budget)
-    except ScopeTooLarge:
-        return await (coverage or CoverageRetriever()).retrieve(
-            session, scope, budget, recent_topic_ids=recent_topic_ids, max_groups=max_groups
-        )
+    with span(
+        "retrieval.plan", collections=len(scope.collection_ids), budget_tokens=budget.max_tokens
+    ):
+        try:
+            return await (full_scope or FullScopeRetriever()).retrieve(session, scope, budget)
+        except ScopeTooLarge:
+            return await (coverage or CoverageRetriever()).retrieve(
+                session, scope, budget, recent_topic_ids=recent_topic_ids, max_groups=max_groups
+            )

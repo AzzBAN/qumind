@@ -112,7 +112,8 @@ class LocalDiskFileStore:
     @staticmethod
     def _remove(path: Path) -> None:
         if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path, ignore_errors=False)
+            with contextlib.suppress(FileNotFoundError):  # a concurrent delete got there first
+                shutil.rmtree(path, ignore_errors=False)
         else:
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()

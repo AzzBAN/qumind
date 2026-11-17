@@ -1,0 +1,143 @@
+{
+  "documents": [
+    {"key": "geologi--gunung-api", "file": "documents/gunung_api.md", "group": "geologi", "group_order": 1},
+    {"key": "pertanian--pengolahan-kopi", "file": "documents/pengolahan_kopi.txt", "group": "pertanian", "group_order": 2},
+    {"key": "cuaca--muson", "file": "retrieval/muson.md", "group": "cuaca", "group_order": 3},
+    {"key": "pesisir--bakau", "file": "retrieval/bakau.md", "group": "pesisir", "group_order": 4}
+  ],
+  "concepts": [
+    {
+      "id": "plate_boundaries",
+      "labels": ["Batas lempeng", "Subduksi dan pemekaran lempeng"],
+      "description": "Gunung api yang terbentuk di tempat lempeng saling menjauh atau satu lempeng menunjam ke bawah lempeng lain.",
+      "evidence": ["proses yang disebut subduksi", "Di tempat dua lempeng saling menjauh"]
+    },
+    {
+      "id": "hotspots",
+      "labels": ["Titik panas", "Titik panas mantel"],
+      "description": "Deretan gunung api yang terbentuk ketika lempeng bergerak di atas kolom batuan mantel yang panas.",
+      "evidence": ["Titik panas adalah kolom batuan", "di atas titik panas yang diam"]
+    },
+    {
+      "id": "effusive_eruptions",
+      "labels": ["Letusan efusif", "Letusan aliran lava"],
+      "description": "Letusan tenang magma encer yang mengalir keluar sebagai aliran lava.",
+      "evidence": ["Letusan efusif adalah jenis yang paling lembut", "gunung api perisai yang lebar"]
+    },
+    {
+      "id": "pyroclastic_flows",
+      "labels": ["Awan panas", "Aliran piroklastik"],
+      "description": "Longsoran gas panas, abu, dan batuan yang meluncur cepat menuruni gunung api.",
+      "evidence": ["Awan panas adalah longsoran gas panas", "awan panas menuruni dua lembah"]
+    },
+    {
+      "id": "ash_fall",
+      "labels": ["Hujan abu", "Abu vulkanik yang jatuh"],
+      "description": "Abu vulkanik yang menyebar jauh dari letusan dan merusak atap, mesin, serta tanaman.",
+      "evidence": ["Hujan abu, yang menyebar paling jauh", "Abu jatuh di kota-kota yang berjarak lebih dari seratus kilometer"]
+    },
+    {
+      "id": "lahars",
+      "labels": ["Lahar", "Banjir lahar"],
+      "description": "Aliran lumpur dari abu vulkanik dan air yang mengikuti lembah sungai, sering dipicu hujan lebat.",
+      "evidence": [
+        "Lahar, yaitu aliran lumpur dari abu dan air",
+        "lahar yang mengubur sebuah jembatan",
+        "menuruni lembah sungai sebagai lahar",
+        "memperingatkan datangnya banjir lahar"
+      ]
+    },
+    {
+      "id": "volcano_monitoring",
+      "labels": ["Pemantauan gunung api", "Pengamatan kegiatan gunung api"],
+      "description": "Pos pengamatan yang memantau gempa, gas, dan penggembungan tanah untuk mendeteksi magma yang naik.",
+      "evidence": [
+        "Jaringan seismometer di sekitar gunung merekamnya",
+        "Radar satelit, tiltmeter, dan penerima penentu posisi",
+        "seismometer mulai merekam rentetan gempa dangkal"
+      ]
+    },
+    {
+      "id": "alerts_evacuation",
+      "labels": ["Status kewaspadaan dan evakuasi", "Rencana evakuasi"],
+      "description": "Status kewaspadaan, jalur evakuasi, dan tempat pengungsian yang melindungi warga di sekitar gunung api.",
+      "evidence": ["menjaga jalur evakuasi tetap terbuka", "memeriksa jalur evakuasi"]
+    },
+    {
+      "id": "volcanic_soils",
+      "labels": ["Tanah vulkanik yang subur", "Kesuburan tanah vulkanik"],
+      "description": "Mengapa tanah vulkanik yang subur menarik petani untuk tinggal di lereng gunung api aktif.",
+      "evidence": ["karena tanah vulkanik subur"]
+    },
+    {
+      "id": "washed_process",
+      "labels": ["Proses basah", "Kopi olahan cuci"],
+      "description": "Mengupas buah, memfermentasi lendir, lalu mencuci biji kopi dengan air.",
+      "evidence": ["Pada proses basah atau proses cuci", "fermentasi alami melonggarkan lendir itu"]
+    },
+    {
+      "id": "sun_drying",
+      "labels": ["Penjemuran", "Menjemur hasil panen"],
+      "description": "Menghamparkan ceri atau hasil panen di para-para dan lantai jemur agar kering di bawah sinar matahari, lalu membaliknya agar tidak berjamur.",
+      "evidence": [
+        "dijemur di para-para atau di lantai jemur",
+        "bergantung pada sinar matahari yang dapat diandalkan",
+        "untuk dijemur di bawah sinar matahari"
+      ]
+    },
+    {
+      "id": "honey_process",
+      "labels": ["Proses madu", "Kopi olahan madu"],
+      "description": "Menjemur biji kopi dengan sebagian atau seluruh lendirnya masih menempel.",
+      "evidence": ["Proses madu berada di antara keduanya", "dari madu kuning dengan sedikit lendir"]
+    },
+    {
+      "id": "wet_hulling",
+      "labels": ["Giling basah", "Kopi giling basah"],
+      "description": "Melepas kulit tanduk saat biji masih basah agar penjemuran lebih singkat di daerah lembap.",
+      "evidence": ["memakai giling basah", "Giling basah banyak dipakai di Sumatra dan Sulawesi"]
+    },
+    {
+      "id": "green_bean_grading",
+      "labels": ["Sortasi biji hijau", "Penggilingan dan pemilahan kopi"],
+      "description": "Menggiling, memilah, dan menyortir kopi kering sebelum disimpan.",
+      "evidence": ["memilah biji hijau menurut ukuran dan kepadatannya", "menyisihkan biji cacat dengan tangan atau mesin"]
+    },
+    {
+      "id": "monsoon_seasons",
+      "labels": ["Musim muson", "Musim hujan dan kemarau"],
+      "description": "Pergantian tahunan antara musim hujan dan musim kemarau di wilayah tropis.",
+      "evidence": ["inilah musim hujan", "inilah musim kemarau"]
+    },
+    {
+      "id": "river_floods",
+      "labels": ["Banjir sungai", "Banjir dataran rendah"],
+      "description": "Sungai yang meluap ke dataran banjir setelah hujan lebat, dan cara mengurangi kerugiannya.",
+      "evidence": ["Sungai meluap dari tebingnya", "kota yang dibangun di dataran banjir"]
+    },
+    {
+      "id": "mangrove_roots",
+      "labels": ["Akar bakau", "Akar napas dan akar tunjang"],
+      "description": "Cara akar bakau bernapas dan menghadapi garam di lumpur pasang surut.",
+      "evidence": ["akar napas berbentuk pensil", "akar tunjang yang melengkung"]
+    },
+    {
+      "id": "coastal_protection",
+      "labels": ["Perlindungan pantai", "Bakau sebagai tembok laut"],
+      "description": "Sabuk bakau yang memperlambat ombak dan gelombang badai serta menangkap lumpur di pantai.",
+      "evidence": ["gelombang badai kehilangan sebagian besar kekuatannya", "memperlambat ombak yang datang"]
+    },
+    {
+      "id": "fish_nurseries",
+      "labels": ["Tempat asuhan ikan", "Habitat asuhan ikan muda"],
+      "description": "Perairan teduh di antara akar bakau tempat ikan muda, udang, dan kepiting tumbuh.",
+      "evidence": ["tempat asuhan bagi ikan muda"]
+    },
+    {
+      "id": "mangrove_replanting",
+      "labels": ["Penanaman kembali bakau", "Pemulihan pesisir bakau"],
+      "description": "Memulihkan bakau dengan memperbaiki aliran air dan menanam bibit pada ketinggian yang tepat.",
+      "evidence": ["Bibit yang ditanam terlalu rendah akan tenggelam", "menyemai bibit di persemaian"]
+    }
+  ]
+}

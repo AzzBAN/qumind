@@ -12,12 +12,14 @@ from sqlalchemy import text
 
 from qumind.core.config import (
     ChunkingSettings,
+    FetchSettings,
     ModelRole,
     TopicSettings,
 )
 from qumind.core.db.engine import create_engine
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
+from qumind.core.documents.deletion import DocumentDeletion
 from qumind.core.documents.hashing import hash_bytes, hash_text
 from qumind.core.documents.models import DocumentFileOrigin
 from qumind.core.documents.repo import ChunkRepo, DocumentFileRepo, DocumentRepo
@@ -32,12 +34,12 @@ from qumind.core.llm.schemas import Embeddings
 from qumind.core.llm.structured import MAX_REPAIRS
 from qumind.core.llm.usage import UsageRecorder
 from qumind.core.metering.service import MeteringService
+from qumind.core.net import AddressPolicy
 from qumind.core.tenancy.errors import NamespacePurging
 from qumind.core.topics.extractor import TopicExtractor
 from qumind.core.topics.service import TopicService
 from tests.fakes.file_store import FakeFileStore
 from tests.fakes.model_server import DEFAULT_ROLE_MODELS, FakeModelServer, SchemaViolation
-from tests.integration.conftest import DbUrls
 from tests.integration.seeding import (
     owner_engine,
     seed_client_app,
@@ -51,6 +53,7 @@ from tests.integration.topic_stack import (
     role_models,
     topic_extractor,
 )
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 
@@ -107,6 +110,7 @@ class Rig:
     server: FakeModelServer
     embedder: HookedEmbedder
     documents: DocumentService
+    deletion: DocumentDeletion
     extractor: TopicExtractor
     service: IndexingService
     superuser_url: str
@@ -226,11 +230,12 @@ async def rig(app_db: Database, world: World, migrated_db: DbUrls) -> AsyncItera
             server=server,
             embedder=embedder,
             documents=DocumentService(
-                topics=TopicService(TopicSettings()),
                 max_document_bytes=100_000,
                 max_file_bytes=100_000,
                 file_store=store,
+                fetch_policy=AddressPolicy.from_settings(FetchSettings()),
             ),
+            deletion=DocumentDeletion(file_store=store, topics=TopicService(TopicSettings())),
             extractor=extractor,
             service=make_service(app_db, store, embedder, chunker, extractor),
             superuser_url=migrated_db.superuser,
@@ -755,7 +760,7 @@ async def test_delete_document_detaches_its_topics_and_recounts(rig: Rig) -> Non
     await rig.index(doc, h1)
 
     async with rig.db.unit_of_work(rig.ctx()) as s:
-        await rig.documents.delete_document(s, rig.world.app, rig.ns, COLLECTION, DOC)
+        await rig.deletion.delete_document(s, rig.world.app, rig.ns, COLLECTION, DOC)
 
     assert await _topics(rig) == {"Topic A": 0, "Topic B": 0, "Topic C": 0}
     assert await rig.scalar("SELECT count(*) FROM topic_chunk") == 0

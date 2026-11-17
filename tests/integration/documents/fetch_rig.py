@@ -9,6 +9,7 @@ from sqlalchemy import text
 from qumind.core.db.engine import create_engine
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
+from qumind.core.documents.deletion import DocumentDeletion
 from qumind.core.documents.schemas import CollectionUpsert, DocumentUpsert, DocumentUpsertResult
 from qumind.core.documents.service import DocumentService
 from qumind.core.ingestion.commands import DocumentCommands
@@ -40,6 +41,7 @@ class FetchRig:
     fetcher: FakeFetcher
     queue: InMemoryTaskQueue
     documents: DocumentService
+    deletion: DocumentDeletion
     commands: DocumentCommands
     fetch: SourceFetchService
     superuser_url: str

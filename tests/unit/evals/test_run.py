@@ -125,3 +125,61 @@ async def test_run_suite_rejects_undeclared_metric(tmp_path: Path) -> None:
 
 def test_smoke_suite_is_registered() -> None:
     assert "smoke" in SUITES
+
+
+def _thresholds(tmp_path: Path, minimum: float) -> Path:
+    path = tmp_path / "thresholds.json"
+    path.write_text(
+        json.dumps({"thresholds": [{"metric": SCORE.name, "min": minimum}]}), encoding="utf-8"
+    )
+    return path
+
+
+def test_runner_fails_when_a_threshold_is_breached(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    thresholds = _thresholds(tmp_path, 0.95)
+
+    exit_code = _run(tmp_path, 0.9, "--thresholds", str(thresholds))
+
+    assert exit_code == 1
+    output = capsys.readouterr().out
+    assert "toy.score{language=id}" in output
+    assert "outside min 0.95" in output
+
+
+def test_runner_passes_when_thresholds_are_met(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = _run(tmp_path, 0.9, "--thresholds", str(_thresholds(tmp_path, 0.5)))
+
+    assert exit_code == 0
+    assert "Thresholds: 1 checked, all met" in capsys.readouterr().out
+
+
+def test_threshold_breach_fails_even_when_saving_a_baseline(tmp_path: Path) -> None:
+    thresholds = _thresholds(tmp_path, 0.95)
+
+    exit_code = _run(tmp_path, 0.9, "--save-baseline", "--thresholds", str(thresholds))
+
+    assert exit_code == 1
+
+
+def test_runner_accepts_local_models_and_records_the_mode(tmp_path: Path) -> None:
+    output = tmp_path / "report.json"
+
+    exit_code = _run(tmp_path, 0.9, "--models", "local", "--output", str(output))
+
+    assert exit_code == 0
+    assert json.loads(output.read_text())["run"]["models"] == "local"
+
+
+def test_runner_refuses_to_compare_runs_of_different_model_modes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _run(tmp_path, 0.9, "--save-baseline")
+
+    exit_code = _run(tmp_path, 0.9, "--models", "local")
+
+    assert exit_code == 2
+    assert "models=fake" in capsys.readouterr().err

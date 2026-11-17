@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qumind.core.config import FetchSettings
-from qumind.core.documents.errors import InvalidFetchUrl
+from qumind.core.documents.errors import FileStoreWriteFailed, InvalidFetchUrl
 from qumind.core.documents.hashing import hash_bytes
 from qumind.core.documents.models import (
     Document,
@@ -144,3 +144,17 @@ async def test_complete_fetch_writes_object_marks_stored_and_strips_query() -> N
     assert (row.status, row.size_bytes, row.mime_type) == ("stored", 5, "text/plain")
     assert row.source_url == "https://files.example.com/a.pdf"
     assert requested.file_id == row.id
+
+
+async def test_complete_fetch_reports_a_file_store_write_failure_as_a_typed_error() -> None:
+    sources, files, store = _sources()
+    document = _document()
+    await sources.request_fetch(SESSION, APP, NS, document, URL)
+    row = await files.get_current(SESSION, NS, document.id)
+    assert row is not None
+    store.fail_on_put = True
+
+    with pytest.raises(FileStoreWriteFailed):
+        await sources.complete_fetch(SESSION, NS, row, data=b"x", mime_type="text/plain")
+
+    assert row.status == "pending"

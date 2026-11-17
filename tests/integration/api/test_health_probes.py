@@ -13,7 +13,7 @@ from qumind.api.health import DatabaseCheck, ModelServerCheck, RedisCheck, _run_
 from qumind.core.config import ModelRoleSettings
 from qumind.core.db.engine import create_engine
 from qumind.core.db.session import Database
-from tests.integration.conftest import DbUrls
+from tests.support.postgres import DbUrls
 
 pytestmark = pytest.mark.integration
 

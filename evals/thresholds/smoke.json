@@ -1,0 +1,18 @@
+{
+  "description": "Hard bounds for the smoke suite with --models fake (CI). Every bound applies to every language (en, id). Baseline tolerances catch drift; these catch a broken engine even after a baseline re-save. Raise a bound only with eval evidence; lowering one needs owner sign-off in the PR.",
+  "thresholds": [
+    {"metric": "chunking.over_max_rate", "labels": {"chunker": "structure_aware"}, "max": 0.0, "reason": "chunks never exceed the 800-token bound (spec 6.5)"},
+    {"metric": "chunking.source_coverage", "labels": {"chunker": "structure_aware"}, "min": 1.0, "reason": "chunking never drops source text"},
+    {"metric": "chunking.top_level_boundary_respect", "labels": {"chunker": "structure_aware"}, "min": 1.0, "reason": "no chunk spans two top-level headings"},
+    {"metric": "indexing.failed_document_rate", "max": 0.0, "reason": "every golden document indexes"},
+    {"metric": "retrieval.evidence_reachability", "min": 0.95, "reason": "gold evidence survives chunking"},
+    {"metric": "topics.purity", "min": 0.9, "reason": "topic merge folds different concepts rarely"},
+    {"metric": "topics.completeness", "min": 0.9, "reason": "topic merge folds the same concept across documents"},
+    {"metric": "coverage.evenness", "labels": {"strategy": "coverage"}, "min": 0.4, "reason": "coverage spreads one call over as many groups as the budget allows (2 of 4 here)"},
+    {"metric": "coverage.series_group_recall", "min": 1.0, "reason": "recent_topic_ids rotation reaches every top-level group in the shortest series (spec 6.6)"},
+    {"metric": "coverage.series_evenness", "min": 0.8, "reason": "evenness holds across a series of calls"},
+    {"metric": "targeted.recall", "min": 0.9, "reason": "targeted returns a concept's evidence within budget"},
+    {"metric": "targeted.precision", "min": 0.8, "reason": "targeted returns chunks about the requested concept"},
+    {"metric": "targeted.unmatched_concept_rate", "max": 0.0, "reason": "every concept has a topic a client can request"}
+  ]
+}

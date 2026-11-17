@@ -26,6 +26,7 @@ CORE_LAYERS: tuple[frozenset[str], ...] = (
     frozenset({"ingestion"}),
     frozenset({"retrieval"}),
     frozenset({"jobs"}),
+    frozenset({"runtime"}),  # composition root shared by worker and cli; may import any area
 )
 CORE_RANK = {area: rank for rank, areas in enumerate(CORE_LAYERS) for area in areas}
 # llm defines the UsageRecorder Protocol; metering implements it; shared value types live in
@@ -161,6 +162,24 @@ def check_adapters_no_orm_models(root: Path) -> list[Violation]:
         parts = ref.target.split(".")
         if parts[:2] == [root.name, "core"] and len(parts) > 3 and parts[3] == "models":
             found.append(Violation("adapter-orm", ref.path, ref.lineno, f"imports {ref.target}"))
+    return _unique(found)
+
+
+def check_adapters_isolated(root: Path) -> list[Violation]:
+    """``api``, ``worker`` and ``cli`` never import each other; shared wiring lives in core."""
+    found = []
+    for own in sorted(ADAPTERS):
+        for ref in iter_imports(root, _py_files(root / own)):
+            parts = ref.target.split(".")
+            if (
+                parts[:1] == [root.name]
+                and len(parts) > 1
+                and parts[1] in ADAPTERS
+                and parts[1] != own
+            ):
+                found.append(
+                    Violation("adapter-isolation", ref.path, ref.lineno, f"imports {ref.target}")
+                )
     return _unique(found)
 
 

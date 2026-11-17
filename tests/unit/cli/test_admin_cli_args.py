@@ -45,7 +45,27 @@ def test_missing_configuration_fails_with_field_names_only(
     result = runner.invoke(app, ["client-app", "create", "--name", "x"])
 
     assert result.exit_code == 1
-    assert "admin_database_url" in result.output
+    assert "database_url" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_missing_admin_database_url_fails_with_a_clear_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)  # no .env here
+    monkeypatch.delenv("QUMIND_ADMIN_DATABASE_URL", raising=False)
+    for var, value in {
+        "QUMIND_DATABASE_URL": "postgresql+asyncpg://app:x@localhost/q",
+        "QUMIND_REDIS_URL": "redis://localhost:6379/0",
+        "QUMIND_API_KEY_PEPPER": "p",
+        "QUMIND_SECRET_ENCRYPTION_KEY": "k",
+    }.items():
+        monkeypatch.setenv(var, value)
+
+    result = runner.invoke(app, ["client-app", "create", "--name", "x"])
+
+    assert result.exit_code == 1
+    assert "QUMIND_ADMIN_DATABASE_URL" in result.output
     assert "Traceback" not in result.output
 
 

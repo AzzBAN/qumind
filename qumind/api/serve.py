@@ -3,10 +3,12 @@
 import uvicorn
 
 from qumind.core.config import Settings
+from qumind.core.observability import configure_logging
 
 
 def main() -> None:
     settings = Settings()  # type: ignore[call-arg]  # values come from env
+    configure_logging()  # JSON logs with request_id; uvicorn's own logging is disabled below
     uvicorn.run(
         "qumind.api.app:build_app",
         factory=True,

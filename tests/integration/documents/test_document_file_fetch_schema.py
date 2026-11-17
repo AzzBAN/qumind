@@ -14,8 +14,8 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
-from tests.integration.conftest import ROOT, DbUrls, alembic_head, upgrade_head
 from tests.integration.seeding import owner_engine, seed_client_app, seed_namespace
+from tests.support.postgres import ROOT, DbUrls, alembic_head, upgrade_head
 
 pytestmark = pytest.mark.integration
 

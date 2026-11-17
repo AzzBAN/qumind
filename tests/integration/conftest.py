@@ -5,116 +5,40 @@ The container is bootstrapped with ``deploy/sql/bootstrap_roles.sql`` (roles
 non-owner ``qumind_app`` so RLS applies.
 """
 
-import subprocess
 from collections.abc import AsyncIterator, Iterator
-from dataclasses import dataclass
-from pathlib import Path
 
 import pytest
-from alembic import command
-from alembic.config import Config
-from alembic.script import ScriptDirectory
+from arq.connections import ArqRedis
 from pydantic import SecretStr
 from sqlalchemy import text
 from testcontainers.community.postgres import PostgresContainer
+from testcontainers.community.redis import RedisContainer
 
 from qumind.core.db.engine import create_engine
 from qumind.core.db.session import Database
+from qumind.core.jobs.arq_queue import ArqTaskQueue, create_arq_pool
+from tests.support.postgres import (
+    DbUrls,
+    db_urls_for,
+    new_postgres_container,
+    prepare_container,
+    upgrade_head,
+)
 
-ROOT = Path(__file__).resolve().parents[2]
-IMAGE = "pgvector/pgvector:0.8.1-pg17"
-DB_NAME = "qumind"
-SUPERUSER = "postgres"
-SUPERUSER_PASSWORD = "test_superuser"  # noqa: S105  # throwaway container credential
-OWNER_PASSWORD = "test_owner"  # noqa: S105
-APP_PASSWORD = "test_app"  # noqa: S105
-
-
-@dataclass(frozen=True, slots=True)
-class DbUrls:
-    superuser: str
-    owner: str
-    app: str
-
-
-def _url(user: str, password: str, host: str, port: str) -> str:
-    return f"postgresql+asyncpg://{user}:{password}@{host}:{port}/{DB_NAME}"
-
-
-def _bootstrap_roles(container: PostgresContainer) -> None:
-    result = container.exec(
-        [
-            "env",
-            f"QUMIND_DB_OWNER_PASSWORD={OWNER_PASSWORD}",
-            f"QUMIND_DB_APP_PASSWORD={APP_PASSWORD}",
-            "psql",
-            "-v",
-            "ON_ERROR_STOP=1",
-            "-U",
-            SUPERUSER,
-            "-d",
-            DB_NAME,
-            "-f",
-            "/tmp/bootstrap_roles.sql",  # noqa: S108  # path inside the container
-        ]
-    )
-    if result.exit_code != 0:
-        raise RuntimeError(result.output.decode())
-
-
-def _copy_bootstrap(container: PostgresContainer) -> None:
-    container_id = container.get_wrapped_container().id
-    subprocess.run(  # noqa: S603
-        [  # noqa: S607
-            "docker",
-            "cp",
-            str(ROOT / "deploy/sql/bootstrap_roles.sql"),
-            f"{container_id}:/tmp/bootstrap_roles.sql",
-        ],
-        check=True,
-    )
-
-
-def alembic_head() -> str:
-    """Current head revision id, derived from the migration scripts."""
-    head = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini"))).get_current_head()
-    if head is None:
-        raise RuntimeError("no alembic head revision found")
-    return head
-
-
-def upgrade_head(owner_url: str) -> None:
-    cfg = Config(str(ROOT / "alembic.ini"))
-    cfg.attributes["database_url"] = owner_url
-    command.upgrade(cfg, "head")
-
-
-def downgrade_base(owner_url: str, target: str = "base") -> None:
-    cfg = Config(str(ROOT / "alembic.ini"))
-    cfg.attributes["database_url"] = owner_url
-    command.downgrade(cfg, target)
+REDIS_IMAGE = "redis:7-alpine"
+REDIS_PORT = 6379
 
 
 @pytest.fixture(scope="session")
 def postgres_container() -> Iterator[PostgresContainer]:
-    container = PostgresContainer(
-        IMAGE, username=SUPERUSER, password=SUPERUSER_PASSWORD, dbname=DB_NAME
-    )
-    with container:
-        _copy_bootstrap(container)
-        _bootstrap_roles(container)
+    with new_postgres_container() as container:
+        prepare_container(container)
         yield container
 
 
 @pytest.fixture(scope="session")
 def db_urls(postgres_container: PostgresContainer) -> DbUrls:
-    host = postgres_container.get_container_host_ip()
-    port = str(postgres_container.get_exposed_port(5432))
-    return DbUrls(
-        superuser=_url(SUPERUSER, SUPERUSER_PASSWORD, host, port),
-        owner=_url("qumind_owner", OWNER_PASSWORD, host, port),
-        app=_url("qumind_app", APP_PASSWORD, host, port),
-    )
+    return db_urls_for(postgres_container)
 
 
 @pytest.fixture(scope="session")
@@ -128,6 +52,16 @@ def migrated_db(db_urls: DbUrls) -> DbUrls:
 async def app_db(migrated_db: DbUrls) -> AsyncIterator[Database]:
     """A Database connected as the non-owner runtime role."""
     db = Database(create_engine(SecretStr(migrated_db.app), pool_size=2))
+    try:
+        yield db
+    finally:
+        await db.dispose()
+
+
+@pytest.fixture
+async def admin_db(migrated_db: DbUrls) -> AsyncIterator[Database]:
+    """A Database connected as the privileged owner role (what the worker's purge uses)."""
+    db = Database(create_engine(SecretStr(migrated_db.owner), pool_size=3))
     try:
         yield db
     finally:
@@ -154,3 +88,27 @@ async def _clean_tables(migrated_db: DbUrls) -> AsyncIterator[None]:
                 await conn.execute(text(sql))
     finally:
         await engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def redis_url() -> Iterator[str]:
+    with RedisContainer(REDIS_IMAGE) as container:
+        host = container.get_container_host_ip()
+        yield f"redis://{host}:{container.get_exposed_port(REDIS_PORT)}/0"
+
+
+@pytest.fixture
+async def arq_pool(redis_url: str) -> AsyncIterator[ArqRedis]:
+    """A real arq pool on the test Redis, flushed around each test."""
+    pool = create_arq_pool(redis_url)
+    await pool.flushall()
+    try:
+        yield pool
+    finally:
+        await pool.flushall()
+        await pool.aclose()
+
+
+@pytest.fixture
+def queue(arq_pool: ArqRedis) -> ArqTaskQueue:
+    return ArqTaskQueue(arq_pool)
