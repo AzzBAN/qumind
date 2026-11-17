@@ -9,6 +9,7 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from pydantic import SecretStr
 
 from qumind.core.config import Settings
 from qumind.core.observability import (
@@ -43,7 +44,13 @@ def provider(exporter: InMemorySpanExporter) -> TracerProvider:
 
 
 def test_tracing_disabled_by_default() -> None:
-    settings = Settings(database_url="postgresql://x", redis_url="redis://x")  # type: ignore[arg-type]
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]  # pydantic-settings init kwarg
+        database_url=SecretStr("postgresql://x"),
+        redis_url=SecretStr("redis://x"),
+        api_key_pepper=SecretStr("p"),
+        secret_encryption_key=SecretStr("k"),
+    )
 
     assert settings.otlp_endpoint is None
     assert configure_telemetry(endpoint=settings.otlp_endpoint, service_name="q") is False
