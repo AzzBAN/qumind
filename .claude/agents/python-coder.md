@@ -34,4 +34,4 @@ uv run ruff format --check . && uv run ruff check . && uv run mypy qumind && uv 
 ```
 all pass. Paste the actual output. If anything fails or was skipped, say so.
 
-Escalate retrieval, prompt, or gate questions to `rag-engineer`, schema changes to `db-migration-specialist`, and contract or boundary questions to `qumind-architect`.
+Escalate retrieval, prompt, or grounding questions to `rag-engineer`, schema changes to `db-migration-specialist`, and contract or boundary questions to `qumind-architect`.

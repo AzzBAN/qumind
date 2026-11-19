@@ -18,6 +18,8 @@ FastAPI generates the OpenAPI spec. Every route must still have:
 - Resource paths: `/v1/namespaces/{namespace}/collections/{collection}/documents/{document}`, using client-supplied external keys in paths.
 - Ingestion upserts are `PUT` and idempotent.
 - Jobs: `POST` returns `202` with `job_id`; the request must include `idempotency_key`; a duplicate key returns the original job (`200`).
+- Sync read routes that take a body use `POST` and carry no `idempotency_key`.
+- Sync model-calling routes (similarity) return `503 model_unavailable` with `Retry-After` when the gateway's retries are exhausted, and record usage with `source = request`.
 - Timestamps are ISO 8601 UTC; IDs are UUIDs; enums are lowercase snake_case.
 - Pagination: cursor-based (`cursor`, `limit` ≤ 100).
 

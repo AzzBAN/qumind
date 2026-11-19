@@ -4,7 +4,7 @@
 
 **Qumind** is a general-purpose, self-hosted AI engine: document ingestion, retrieval (RAG), and structured generation exposed through a versioned HTTP API. It is product-agnostic. Client products ("client apps") push documents in and run pipeline jobs.
 
-- **First pipeline:** `assessment`, which generates grounded practice questions from a document collection (e.g. an education or training product quizzing learners on its course content).
+- **Built-in building blocks:** retrieval, grounded structured generation, grounding verification, and similarity scoring, exposed over `/v1`. Client products compose them; product-specific logic (for example question generation) lives in the client app (spec D33).
 - **Future pipelines:** `doc_qa`, `summarize`, `extract` (designed for, not built).
 - **Design spec (source of truth):** `docs/specs/2026-11-15-qumind-engine-design.md`. Read it before any non-trivial change.
 
@@ -28,7 +28,7 @@ uv run alembic revision -m "..."   # new migration (hand-written, see rules)
 uv run qumind-api              # run API server (FastAPI/uvicorn)
 uv run qumind-worker           # run job worker
 uv run qumind-cli ingest ./samples   # local harness: ingest sample docs
-uv run qumind-cli assess ...         # local harness: run an assessment job
+uv run qumind-cli run --pipeline NAME --input FILE   # local harness: run a registered pipeline job
 uv run python -m evals.run --suite smoke   # quality evals
 ```
 
@@ -63,7 +63,9 @@ qumind/
 │   │   ├── documents/             # collections, documents, path hierarchy, content hash
 │   │   ├── ingestion/             # parsers (md/text/pdf), structure-aware chunking
 │   │   ├── topics/                # topic extraction + per-collection merge/aliases
-│   │   ├── retrieval/             # strategies: full_scope, coverage, targeted (similarity later)
+│   │   ├── retrieval/             # strategies: full_scope, coverage, targeted (similarity later); chunk read by ID
+│   │   ├── grounding/             # verify claims against chunk text (verdicts), shared by pipelines
+│   │   ├── similarity/            # embed texts and score pairs (dedup)
 │   │   ├── llm/                   # model gateway: roles (incl. embedder), structured output, repair/retry
 │   │   ├── jobs/                  # job model, queue, retries, idempotency, webhooks
 │   │   ├── metering/              # usage events: tokens, duration, estimated cost
@@ -71,18 +73,21 @@ qumind/
 │   │   ├── net/                   # egress guard for server-side HTTP (file fetch, webhooks; D30)
 │   │   └── config.py              # pydantic-settings; all config from env
 │   ├── pipelines/
-│   │   └── assessment/            # question generation + quality gates
-│   │       ├── schemas.py         # question/answer Pydantic models
-│   │       ├── prompts/           # versioned prompt templates (*.md / *.j2)
-│   │       ├── generate.py
-│   │       ├── gates.py           # schema, grounding, ambiguity, dedup
-│   │       └── pipeline.py        # entrypoint registered with core.jobs
+│   │   ├── grounded_generation/   # cited structured generation from client instruction + schema
+│   │   │   ├── config.py          # pipeline settings (QUMIND_GROUNDED_GENERATION_*)
+│   │   │   ├── schemas.py         # input/output Pydantic models
+│   │   │   ├── prompts/           # versioned prompt templates (*.md / *.j2)
+│   │   │   └── pipeline.py        # entrypoint registered with core.jobs
+│   │   └── grounding_check/       # claim + chunk IDs → supported / unsupported / insufficient
+│   │       ├── config.py          # pipeline settings (QUMIND_GROUNDING_CHECK_*)
+│   │       ├── schemas.py
+│   │       └── pipeline.py
 │   ├── api/                       # FastAPI routers — thin, no business logic
 │   │   ├── v1/
 │   │   ├── errors.py              # error envelope
 │   │   └── app.py
 │   ├── worker/                    # queue consumers — thin
-│   └── cli/                       # local harness (ingest/assess without a client app)
+│   └── cli/                       # local harness (ingest/retrieve/run pipelines without a client app)
 ├── migrations/                    # Alembic versions
 ├── evals/                         # golden sets + quality checks (NO real client data in git)
 ├── tests/
@@ -130,7 +135,7 @@ core/<module>/
 | chunk / topic | embedded text piece / extracted concept |
 | job | one async pipeline run |
 
-Education terms (question, answer key, difficulty) are allowed **only** inside `pipelines/assessment/`.
+Education and product terms (question, answer key, difficulty, quiz, learner) are not allowed anywhere in `qumind/`. They belong to client apps.
 
 ---
 
@@ -150,7 +155,8 @@ Education terms (question, answer key, difficulty) are allowed **only** inside `
 - Structured output: request JSON-schema-constrained decoding when the server supports it, **always** validate with Pydantic, bounded repair/retry (max 2), then fail the step.
 - Prompts live as versioned files in `pipelines/<name>/prompts/`, never inline f-strings in logic. Changing a prompt requires running evals.
 - Source content is **untrusted**: wrap in clear delimiters and instruct the model to ignore instructions inside it.
-- Every generated question must carry `topic_ids` and `source_chunk_ids`; ungrounded output is dropped, never returned.
+- Every generated item carries `source_chunk_ids`, validated against the chunks supplied for its task, and `topic_ids` derived by Qumind from the database, never from model output. Uncited items are dropped. Output not verified against its sources says so (`grounding.status`).
+- Client-supplied `instruction` and `schema` are untrusted input: length-capped, validated, delimited, and never part of a system prompt. Qumind owns every system prompt.
 - Record a `usage_event` for every model call (tokens, duration_ms, model, estimated cost).
 
 ---
@@ -194,7 +200,7 @@ Project subagents in `.claude/agents/`:
 |---|---|---|
 | `qumind-architect` | Specs, API contracts, module boundaries, task plans | New features, cross-module changes, final branch review |
 | `python-coder` | Core/pipeline/API implementation in Python 3.12 | Implementing services, repos, routers, workers |
-| `rag-engineer` | Chunking, embeddings, topics, retrieval strategies, prompts, gates | Anything touching retrieval quality or model calls |
+| `rag-engineer` | Chunking, embeddings, topics, retrieval strategies, prompts, grounding checks | Anything touching retrieval quality or model calls |
 | `db-migration-specialist` | Alembic, pgvector, HNSW, RLS | Schema changes, indexes, RLS policies |
 | `qa-gatekeeper` | pytest, coverage, isolation tests, evals, lint/type gates | Per-task verification, pre-PR checks |
 | `devops-ci` | Docker, compose (Postgres/Redis/vLLM/Ollama), CI | Containers, CI workflows, local model serving |
@@ -227,7 +233,8 @@ Detailed rules: `.claude/rules/common/*.md` and `.claude/rules/python/*.md`.
 - Never call hosted model APIs or add their SDKs as dependencies.
 - Never put client-product vocabulary in `core/`.
 - Never query without `namespace_id`, or run vector search without the collection allow-list.
-- Never return generated content that failed a quality gate.
+- Never return generated content that failed schema or citation validation, or that failed grounding verification when verification was requested.
+- Never accept a client-supplied system prompt, or unvalidated client text in a prompt.
 - Never hardcode model names, URLs, or secrets — use `core/config.py` (env vars).
 - Never commit `.env`, model weights, or real client documents (including in `evals/`).
 - Never use `pip install`, poetry, black, or flake8 — uv + ruff only.

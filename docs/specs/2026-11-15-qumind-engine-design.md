@@ -1,17 +1,17 @@
 # Qumind Engine — Design Specification
 
-> Status: **Draft v1 (unreleased)**, architecture planning only; nothing built yet. Amendments A1–A14 and owner decisions D10–D24 applied 2026-11-15 (see *Amendments applied* at the end). Architect decisions D25–D27 (M1.4 content source and upsert semantics) added 2026-11-16, **confirmed by owner 2026-11-16**. Architect decision D28 (indexing enqueue dedup, P1-27 review) added 2026-11-16, **confirmed by owner 2026-11-16**. Architect decisions D29–D30 (fetch sources and the egress guard, P1-30 design) added 2026-11-16, **confirmed by owner 2026-11-16** (plan O15–O21).
+> Status: **Draft v1 (unreleased)**, architecture planning only; nothing built yet. Amendments A1–A14 and owner decisions D10–D24 applied 2026-11-15 (see *Amendments applied* at the end). Architect decisions D25–D27 (M1.4 content source and upsert semantics) added 2026-11-16, **confirmed by owner 2026-11-16**. Architect decision D28 (indexing enqueue dedup, P1-27 review) added 2026-11-16, **confirmed by owner 2026-11-16**. Architect decisions D29–D30 (fetch sources and the egress guard, P1-30 design) added 2026-11-16, **confirmed by owner 2026-11-16** (plan O15–O21). **2026-11-19: owner approved option B** (plan O25–O37 at the architect's defaults): the `assessment` pipeline is not built in Qumind; its logic lives in the client app, and Qumind exposes generic building blocks. Recorded as D33–D37 (D32 is reserved for the pending purge-mechanics text, plan O24); §6.8 and §8 replaced; A11 superseded. Draft and rationale: `docs/specs/2026-11-19-option-b-primitives.md`. **2026-11-19 (P2B-02 review):** owner approved the architect's amendments A-R1 to A-R6 and the job-path reasons item, recorded as D38 (plan O42) in §6.6, §6.7, §6.8, and §6.12.
 > Scope: the **Qumind** engine only. How a specific product integrates with Qumind is documented in that product's own repository.
 
 ---
 
 ## 1. Intent & Why
 
-Many products need the same AI building blocks: take a body of documents, understand what's in it, find the right parts, and generate something structured and trustworthy from them (answers, summaries, extracted fields, practice questions).
+Many products need the same AI building blocks: take a body of documents, understand what's in it, find the right parts, and generate something structured and trustworthy from them (answers, summaries, extracted fields, checked content).
 
-**Qumind** is a general-purpose, **self-hosted** AI engine that provides these blocks behind one versioned HTTP API. Products ("client apps") push their documents in and run **pipelines** as asynchronous jobs. Qumind knows nothing about any client's domain; each client maps its own data to Qumind's generic model.
+**Qumind** is a general-purpose, **self-hosted** AI engine that provides these blocks behind one versioned HTTP API. Products ("client apps") push their documents in and use generic **building blocks** (retrieval, grounded generation, grounding verification, similarity) and **pipelines** as asynchronous jobs. Qumind knows nothing about any client's domain; each client maps its own data to Qumind's generic model.
 
-The first pipeline is **`assessment`**: generating grounded practice questions from a document collection. It covers three cases: a whole collection with even coverage, a slice of it, or focused on topics a learner is weak in. Education and training products are the first users. Further pipelines (`doc_qa`, `summarize`, `extract`) reuse the same core.
+The first building blocks (D33) are **retrieval** over a collection (with even coverage, a slice, or focused on topics), **grounded structured generation** (output that cites the chunks it came from, in a shape the client defines), **grounding verification** (do these chunks support this claim), and **similarity scoring** (for duplicate detection). Product-specific logic, such as turning those blocks into practice questions, belongs to the client app. Further pipelines (`doc_qa`, `summarize`, `extract`) reuse the same core.
 
 **Names:** brand **Qumind** ("mind" = knowledge). GitHub repo `AzzBAN/qumind` (owner's personal account), PyPI distribution `qumind-ai`, Python import `qumind`. (`qumind` on PyPI and the `qumind` GitHub user are taken.)
 
@@ -23,14 +23,14 @@ The first pipeline is **`assessment`**: generating grounded practice questions f
 1. A generic core: client apps, isolated namespaces, document ingestion (markdown, text, PDF), chunking, embeddings, a **topic index**, retrieval strategies, a local-model gateway, async jobs, signed webhooks, and usage metering.
 2. **Coverage-aware retrieval**: generate from a collection too large for one prompt while representing every part of it evenly.
 3. **Topic-targeted retrieval**: given topic IDs, find all content that teaches those topics.
-4. The **`assessment` pipeline**: grounded questions with answer keys, explanations, topic and source citations, and quality gates strong enough to use **without human review**.
+4. **Grounded structured generation and grounding verification** as generic building blocks: output that cites its sources, is validated by Qumind, and can be checked against those sources, so a client can build trustworthy content without human review of every item (D33, D35, D37).
 5. Everything runs on **local, self-hosted models**.
 6. A local CLI harness, so the engine can be developed and evaluated with no client app.
 
 ### Non-Goals (v1)
-- Pipelines other than `assessment` (designed for, not built).
-- Essay or open-ended questions that need AI grading.
-- Storing end-user data (learners, scores, attempts). That stays with the client; Qumind receives only topic IDs.
+- Product-specific pipelines (for example question generation). The client composes the building blocks (D33). Pipelines such as `doc_qa`, `summarize`, and `extract` are designed for, not built.
+- AI grading of open-ended answers.
+- Storing end-user data (scores, attempts, user identities). That stays with the client; Qumind receives only topic IDs.
 - Billing or invoicing client apps (usage is recorded, not invoiced).
 - An admin UI or a public self-serve signup.
 
@@ -68,7 +68,7 @@ The first pipeline is **`assessment`**: generating grounded practice questions f
 | D20 | **`usage_event` is a ledger:** `document_id` has no foreign key; a `source` column (`job` \| `indexing`) drives the CHECK; indexing rows keep a `document_key` snapshot; `job_id` and `namespace_id` keep their foreign keys (§6.3) | Owner (2026-11-15, P1-00 follow-up e) |
 | D21 | **Replaced files are kept:** when a new file replaces a document's content source, the previous original file is not deleted. Like every original (D11), it is kept until namespace purge, and it is removed earlier only if its document or collection is deleted (D18) (§6.4, §6.13) | Owner (2026-11-15, was open item §9.5) |
 | D22 | **`usage_event` indexing rows also snapshot `collection_key`**, alongside `document_key`; the CHECK requires both for `source = indexing` (§6.3) | Owner (2026-11-15, D16–D20 follow-up) |
-| D23 | **Pipeline-specific settings live in the pipeline, not in core config.** The assessment `max_question_count` (default 50) is assessment pipeline configuration, because core must not carry pipeline vocabulary (§6.8) | Owner (2026-11-15, D16–D20 follow-up) |
+| D23 | **Pipeline-specific settings live in the pipeline, not in core config.** Limits and tunables that belong to one pipeline sit in that pipeline's own settings class, because core must not carry pipeline vocabulary (§6.8). (The original example, an assessment `max_question_count`, no longer applies: D33.) | Owner (2026-11-15, D16–D20 follow-up) |
 | D24 | **`namespace` RLS also admits a namespace context:** the policy is `client_app_id = NULLIF(current_setting('app.client_app_id', true), '')::uuid OR id = NULLIF(current_setting('app.namespace_id', true), '')::uuid`. Workers and sweeper-dispatched items set only `app.namespace_id` and can then see (and fence on) their own namespace row. A namespace context already grants all of that namespace's data, so seeing its own row adds no access; unset settings still fail closed (§6.3, §6.13) | Owner (2026-11-15, D17 write-fence follow-up) |
 | D25 | **Inline content is stored as an original:** inline `content` on a `PUT` is written through the file store as a `document_file` row (`origin = inline`, `mime_type` from the optional `content_type`, default `text/markdown`), exactly like an uploaded file. Each content version is an immutable object with a fresh file ID, so indexing reads one path for every source and always gets the bytes that match its expected hash. The document service writes it, inside the fenced transaction, only when the content hash changes; a failure before commit leaves at most one unreferenced object under the document's prefix, which is never read and is removed by the document or collection prefix delete, or purge (§6.3, §6.4, §6.5) | Architect (2026-11-16, M1.4); owner confirmed 2026-11-16 |
 | D26 | **Current content source:** `document_file.superseded_at` (`NULL` = current). A partial unique index allows at most one current row per document. Replacing a source sets `superseded_at` on the old row and inserts the new one in the same transaction. No current row means the document has no content yet. `document.content_hash` always equals the current row's `content_hash` once it is stored (§6.3, §6.4) | Architect (2026-11-16, M1.4); owner confirmed 2026-11-16 |
@@ -77,6 +77,14 @@ The first pipeline is **`assessment`**: generating grounded practice questions f
 | D29 | **Fetch sources.** A fetch is requested with `POST .../documents/{doc}/files/fetch` and a JSON body `{url}`; the document must exist. In one fenced transaction under the document row lock, a `document_file` row (`origin = fetch`, `status = pending`, `source_url`, a pre-assigned `storage_key`, and no `content_hash`, `size_bytes`, or `mime_type`) supersedes the current source, and the document goes `pending` with `index_error` cleared and **`content_hash` set to `NULL`**: there is no received content until the bytes are stored, so an index task for an older version is a stale no-op (O13, §9.6). The response is `200` with the new outcome `fetch_queued`. A worker task (queue job ID `fetch:{file_id}`, deduplicated like D28) fetches the URL **once** through the egress guard (D30), then, in one fenced transaction under the document row lock and only while the row is still current and `pending`, writes the object, marks the row `stored` with its hash, size, and media type, and sets `document.content_hash`; indexing is enqueued after commit. A permanent failure, or a transient one on the final attempt, marks the row `failed` and the document `failed` with a client-safe `index_error`; the previously indexed version keeps serving. D16 extends to fetches: a `PUT` on a document whose current source is a `pending` or `failed` fetch re-queues the fetch (`reindex_queued`). A repeated `POST` with the identical URL while that fetch is still `pending` is coalesced; any other `POST` is a new fetch, so the same URL can be fetched again later (§6.3, §6.4, §6.5, §7) | Architect (2026-11-16, P1-30 design); **confirmed by owner 2026-11-16** (plan O15–O19) |
 | D30 | **Egress guard for server-side HTTP requests** (file fetch now, webhook delivery in P1-43). HTTPS only, port 443 by default (configurable allow-list), no userinfo in URLs, no proxies or environment proxy settings, no cookies or credentials sent. DNS is resolved inside the connection step and the socket connects to the validated IP literal (pinned), while TLS still verifies the original host name; a request is refused if **any** resolved address is not public unicast (loopback, private, link-local and cloud metadata, CGNAT, multicast, reserved, unspecified, IPv4-mapped/NAT64/6to4 forms of those, plus a configured deny list). Every redirect hop is re-validated (at most 3 hops, HTTPS only). Responses are streamed with a hard byte cap, uncompressed only, under connect, read, and total deadlines (§6.10) | Architect (2026-11-16, P1-30 design); **confirmed by owner 2026-11-16** (plan O20, O21) |
 | D31 | **Sweeper read role.** The B16 `SECURITY DEFINER` sweeper functions are owned by a dedicated `NOLOGIN` role `qumind_sweeper`. The bootstrap creates it and grants it to `qumind_owner` with `INHERIT FALSE, SET TRUE`. It is neither the table owner nor `BYPASSRLS`. It gets column-level `SELECT` only on the columns the sweep predicates read, plus one permissive policy per scanned table, `sweeper_read FOR SELECT TO qumind_sweeper USING (true)`. FORCE RLS therefore still binds every `qumind_owner` session (migrations, purge, admin CLI), and no login role, including `qumind_app`, can read across namespaces except through the 5 functions, which return only `(id, namespace_id)` and skip `purging` namespaces. A catalog test pins the set of `SECURITY DEFINER` functions. Rejected: a policy `TO qumind_owner USING (session_user <> current_user)`, because it also admits any login that does `SET ROLE qumind_owner` and every other definer function the owner might ever own, with whole-row access (§6.3, §6.13; plan B15, B16, P1-38) | Architect (2026-11-17, P1-38 review); **confirmed by owner 2026-11-17** |
+| D33 | **Option B: no `assessment` pipeline in Qumind.** The assessment logic (question and answer-key schemas, question prompts, the multiple-choice ambiguity rule, the dedup threshold, the regeneration loop, shortfall, question-quality evals) lives in the client app. Qumind exposes four generic, product-neutral building blocks over `/v1` (§6.8): retrieve chunks, grounded structured generation, grounding verification, and similarity scores. No education or product term appears anywhere in `qumind/`, not only in `core/`. Supersedes A11 and the former §6.8 and §8.2 (plan §6B replaces the old Phase 2) | Owner (2026-11-19, plan O25); drafted by architect |
+| D34 | **Sync vs async.** Retrieval (no model call) and similarity scores (one embedding call) are synchronous routes: `POST /v1/namespaces/{ns}/retrievals` and `POST .../similarity/pairs`. Grounded generation and grounding verification are built-in pipelines, `grounded_generation` and `grounding_check`, submitted through the existing jobs API, so they keep idempotency, retries, lease, webhook, usage report, and purge cancellation. Free-text similarity retrieval is not in this phase (O26). Frozen namespaces: retrieval allowed; generation, verification, and similarity `409 namespace_frozen` (O35) | Owner (2026-11-19, plan O26, O27, O35, O36); drafted by architect |
+| D35 | **Prompt ownership and client input.** Qumind owns every system prompt (versioned files; `prompt_version` returned in every output; clients cannot pin it, O34). The client sends chunk **IDs**; Qumind loads the text itself, filtered by namespace, allow-list, and served version, and wraps it in delimiters. The client supplies only an `instruction` (length-capped, control characters rejected, reserved delimiters neutralized, placed in a task block) and an output `schema` (a restricted JSON Schema subset with size, depth, and node limits); no system preamble (O32). A client may pick the model role `generator` or `verifier` only (O30). Provenance is Qumind's: `topic_ids` and `document_keys` are derived from the database, `source_chunk_ids` are validated against the task's chunk set, and a chunk that is missing, in another namespace, outside the allow-list, or stale is reported identically (§6.8, §6.10) | Owner (2026-11-19, plan O28 to O32, O34); drafted by architect |
+| D36 | **Usage source `request`.** A synchronous model call (similarity) records a `usage_event` with `source = request` and a per-call `request_id`, with no `job_id` and no `document_id`. This extends D20's CHECK and needs a new migration (plan P2B-07). The retrieval route makes no model call and records nothing | Owner (2026-11-19, plan O27); drafted by architect |
+| D37 | **Quality guarantee boundary.** Qumind guarantees schema validity, citation validity, derived provenance, grounding-verification verdicts, and measured verifier precision and recall on its own seeded fixtures (English and Indonesian; starting targets: recall and precision at least 95%, Indonesian within 2 points of English). It does not judge a batch: shortfall, regeneration, answer-key correctness, ambiguity, and the thresholds for using client content without human review are the client's (the former plan O2 and O8 question golden set move to the client). Generation verifies each item against its cited chunks by default (`verification: required`); an explicit `none` returns items marked `unverified` (O29). Free-text limits and numbers are configuration (O31); rate limits reuse the per-client-app limiter (O37) | Owner (2026-11-19, plan O29, O31, O33, O37); drafted by architect |
+| D38 | **Retrieval route contract details and sync validation errors.** Limits of the sync building blocks are core configuration (`QUMIND_RETRIEVAL__*`, `QUMIND_SIMILARITY__*`); pipeline-only limits stay in the pipeline's settings class (D23). Retrieval limits: configurable `max_collection_keys` (default 20) and `max_tokens` (default 32000; also the default `token_budget`, reported in `metadata.budget_tokens`); fixed `topic_ids` 100, `recent_topic_ids` 200, `path_prefix` 32 keys. The `422 validation_error` reason list is fixed in §6.8 (incl. `input_schema_invalid` with `data.errors` for a body that breaks the request schema); an empty list counts as an absent field. `text` is absent, never `null`, unless requested. A chunk whose served version changes during the request is retried once, then dropped and counted in a WARNING log. No `503 not_ready` on the route. The use case lives in `core/jobs/retrievals.py`, and the generic `validation_error` in `core/errors.py`, so `core/similarity` raises the same error. Job-path `invalid_job_input` gains the shared reasons `input_schema_invalid` and `collection_keys_empty` (§6.7, plan O38) | Owner (2026-11-19, plan O42: architect amendments A-R1 to A-R6 from the P2B-02 review); drafted by architect |
+
+> **D32 is reserved** for the purge-mechanics text (plan O24, still open). Decision numbers D33 to D38 were assigned around it.
 
 ---
 
@@ -116,10 +124,11 @@ The first pipeline is **`assessment`**: generating grounded practice questions f
         ▼                              │
 ┌────────────────────────── Qumind ──────────────────────────────┐
 │ api/ (FastAPI /v1)   worker/ (job consumers)   cli/ (harness)  │
-│ pipelines/  assessment (v1) · doc_qa · summarize · extract     │
+│ pipelines/  grounded_generation · grounding_check (v1)         │
+│             later: doc_qa · summarize · extract                │
 │ core/       auth · tenancy · documents · ingestion · topics    │
 │             retrieval · llm (incl. embedder) · jobs · metering │
-│             db                                                 │
+│             grounding · similarity · db                        │
 │ storage:    PostgreSQL + pgvector · Redis · object storage     │
 │ models:     local OpenAI-compatible servers (vLLM / Ollama)    │
 └────────────────────────────────────────────────────────────────┘
@@ -137,8 +146,8 @@ See `CLAUDE.md` → *Project Structure* (authoritative). Summary:
 
 ```
 qumind/
-├── qumind/core/{auth,tenancy,documents,ingestion,topics,retrieval,llm,jobs,metering,db}
-├── qumind/pipelines/assessment/{schemas.py,prompts/,generate.py,gates.py,pipeline.py}
+├── qumind/core/{auth,tenancy,documents,ingestion,topics,retrieval,grounding,similarity,llm,jobs,metering,net,db}
+├── qumind/pipelines/{grounded_generation,grounding_check}/{config.py,schemas.py,pipeline.py,prompts/}
 ├── qumind/{api,worker,cli}/
 ├── migrations/  evals/  tests/{unit,integration,fakes}/  docs/{specs,plans}/
 ```
@@ -224,7 +233,7 @@ Notes:
 - **Content source** (D25, D26). Every content version, inline or file, is a `document_file` row plus an immutable stored object under the document's storage prefix. The row with `superseded_at IS NULL` is the current source; superseded rows and their objects are kept (D21; inline versions, see §9.5). `status = pending` exists for fetch URLs not yet fetched and `failed` for fetches that gave up (§6.4 rule 4, D29); inline and uploaded sources are written `stored`. A pending or failed fetch row is the current source, has a pre-assigned `storage_key` but no `content_hash`, `size_bytes`, or `mime_type`, and while it is current `document.content_hash` is `NULL`. So `document.content_hash` always equals the current row's `content_hash`. A fetch row's object is written only while the row is `pending`, inside the transaction that marks it `stored`; after that it is immutable like every other object. The `document` table has no content column.
 - **`chunk.collection_id`** is denormalized from the document so that vector search applies the namespace and collection allow-list filters on the chunk row itself, in the same statement as the distance ordering.
 - `embedding_model` on every vector row allows a later model change via background re-embedding. Queries filter by the active model.
-- **`usage_event`** is a ledger (D20): one row per model call, including failed attempts. `source` (a `StrEnum`, `job` or `indexing`) says what the call was for, and the CHECK is built on it. `job` rows set `job_id` and `job_attempt`. `indexing` rows (embedding, topic extraction) set `document_id`, plus `document_key` and `collection_key` (D22), text snapshots of the document's and its collection's external keys at call time, so the row stays readable after the document or collection is deleted.
+- **`usage_event`** is a ledger (D20): one row per model call, including failed attempts. `source` (a `StrEnum`, `job`, `indexing`, or `request`) says what the call was for, and the CHECK is built on it. `job` rows set `job_id` and `job_attempt`. `indexing` rows (embedding, topic extraction) set `document_id`, plus `document_key` and `collection_key` (D22), text snapshots of the document's and its collection's external keys at call time, so the row stays readable after the document or collection is deleted. `request` rows (D36) come from synchronous model calls such as similarity scores: they set a per-call `request_id` and neither `job_id` nor `document_id`.
   - `document_id` deliberately has **no foreign key**. `CASCADE` would delete history, `SET NULL` would violate the CHECK, and `RESTRICT` would block document deletes.
   - `job_id` keeps its foreign key: jobs are deleted only by purge, which deletes usage rows first. `namespace_id` keeps its foreign key and RLS.
   - Usage rows survive document and collection deletes and are removed only by namespace purge (D11). Indexing usage is recorded, but no v1 route exposes it yet.
@@ -300,10 +309,10 @@ A run whose expected content hash is already the `indexed_content_hash`, or is n
 |---|---|---|
 | `full_scope` | The scope fits the token budget | All chunks in scope, in path order |
 | `coverage` | Large scope, no query | Split the token budget across top-level path groups in proportion to size, with a minimum per group. Within each group, pick topics not in `recent_topic_ids`, then each topic's best chunks. If there are more groups than the budget (or the requested output size) can represent, represent as many as fit, prefer groups and topics not in `recent_topic_ids`, and report the rest as `uncovered_group_keys` in the retrieval metadata. Evenness then holds **across a series of jobs**, not inside one |
-| `targeted` | Given topic IDs | Resolve aliases to canonical IDs. Each topic's linked chunks, plus vector search with the topic embedding for other chunks in the allowed collections that cover it; dedupe; fit to budget. Topic IDs that are unknown, outside the namespace or allow-list, or orphaned (`document_count = 0`) are dropped and reported in the retrieval metadata. If **all** of them are dropped, the request fails with `invalid_job_input` |
+| `targeted` | Given topic IDs | Resolve aliases to canonical IDs. Each topic's linked chunks, plus vector search with the topic embedding for other chunks in the allowed collections that cover it; dedupe; fit to budget. Topic IDs that are unknown, outside the namespace or allow-list, or orphaned (`document_count = 0`) are dropped and reported in the retrieval metadata. If **all** of them are dropped, the request fails with `reason: no_usable_topics` (`invalid_job_input` on jobs, `validation_error` on the sync route, §6.8) |
 | `similarity` | Free-text query (`doc_qa`, later) | Hybrid search: vector + Postgres full-text, then `reranker` |
 
-All strategies take `namespace_id` plus an **explicit collection allow-list** from the request, and filter on both **before** ranking. Qumind never widens the allow-list. Pipelines include the retrieval metadata (dropped topic IDs, `uncovered_group_keys`) in their job output metadata.
+All strategies take `namespace_id` plus an **explicit collection allow-list** from the request, and filter on both **before** ranking. Qumind never widens the allow-list. Pipelines include the retrieval metadata (dropped topic IDs, `uncovered_group_keys`) in their job output metadata. Clients reach the same strategies through `POST /v1/namespaces/{ns}/retrievals` (§6.8).
 
 ### 6.7 Jobs & webhooks
 
@@ -312,11 +321,11 @@ POST /v1/namespaces/{ns}/jobs        {pipeline, idempotency_key, input}  → 202
 GET  /v1/namespaces/{ns}/jobs/{id}   → status, output | error, usage
 ```
 
-**Pipelines are plugins.** Each pipeline registers a name, an input schema, an output schema, and `run(ctx, input)`. It may also declare an optional `prevalidate(ctx, input)` for cheap checks at submission time, such as whether the collections exist or the topic IDs are known. `core.jobs` knows nothing else about a pipeline.
+**Pipelines are plugins.** Each pipeline registers a name, an input schema, an output schema, and `run(ctx, input)`. It may also declare an optional `prevalidate(ctx, input)` for cheap checks at submission time, such as whether the collections exist or the topic IDs are known. `core.jobs` knows nothing else about a pipeline. The built-in pipelines are `grounded_generation` and `grounding_check` (§6.8, D33, D34); everything product-specific is a client concern.
 
 **Submission**, in order:
 1. The namespace must be active. A frozen namespace gets `409 namespace_frozen`.
-2. `input` is validated against the pipeline's input schema, then `prevalidate` runs if declared. Either failure returns `422 invalid_job_input`.
+2. `input` is validated against the pipeline's input schema, then `prevalidate` runs if declared. Either failure returns `422 invalid_job_input` with `data.reason`. Reasons shared by every pipeline: `input_schema_invalid` (the input breaks the pipeline's input schema), `collection_keys_empty`, `collection_keys_not_found`, and `no_usable_topics`; each pipeline adds its own (§6.8). The `reason` set is extensible, so a new value is non-breaking (plan O38).
 3. **Idempotency.** `idempotency_key` is unique per client app. A repeat of the same request in the **same** namespace returns the original job (`200`), so a client never pays twice. The same key used in a **different** namespace, or with a different request body, returns `409 idempotency_key_conflict`.
 
 Readiness is checked at **run time**, not at submission: jobs on collections with no indexed documents fail with `content_not_ready`.
@@ -325,7 +334,7 @@ Readiness is checked at **run time**, not at submission: jobs on collections wit
 
 **Purge** (D17): queued jobs are cancelled, running jobs stop at their next step boundary, and neither gets a webhook (§6.13). Pipelines mark their step boundaries by calling a context checkpoint provided by `core.jobs`; `core.jobs` also checks before each attempt and before writing output.
 
-**Retries:** up to 3 attempts for transient model or server errors, then `failed` with `model_unavailable`. Quality-gate shortfalls trigger partial regeneration (§6.8), not a full retry.
+**Retries:** up to 3 attempts for transient model or server errors, then `failed` with `model_unavailable`. Items that fail validation or verification are rejected and reported with a reason code (§6.8), not retried; regeneration is the client's decision (D37).
 
 **Usage** (D12): the `usage` reported in `GET job` and the webhook covers **every attempt**, failed ones included (the true cost), with totals plus a per-attempt breakdown. The exact field shape is defined by the versioned Pydantic models and the committed OpenAPI snapshot.
 
@@ -338,7 +347,7 @@ Readiness is checked at **run time**, not at submission: jobs on collections wit
   "delivery_id": "uuid",
   "job_id": "uuid",
   "namespace": "namespace external key",
-  "pipeline": "assessment",
+  "pipeline": "grounded_generation",
   "status": "succeeded | failed",
   "output": {},
   "error": null,
@@ -351,64 +360,30 @@ Readiness is checked at **run time**, not at submission: jobs on collections wit
 - Signed with HMAC-SHA256 over `timestamp + "." + body`. Headers: `X-Qumind-Timestamp` (unix seconds) and `X-Qumind-Signature: sha256=<hex>`. Clients reject requests older than 5 minutes.
 - Delivery is **at least once**. Retries reuse the same `delivery_id`, and clients dedupe on `delivery_id` (or `job_id`). Delivery retries with backoff; polling is the fallback. A client app with no webhook URL gets no delivery and polls.
 
-### 6.8 `assessment` pipeline
+### 6.8 Built-in building blocks (D33 to D37)
 
-**Input**
-```json
-{
-  "collection_ids": ["course-123"],
-  "scope": { "type": "collection | path_prefix | topics",
-             "path_prefix": ["chapter-2"], "topic_ids": [] },
-  "question_count": 10,
-  "question_types": ["multiple_choice", "true_false", "fill_in_the_blank", "short_answer"],
-  "language": "auto",
-  "difficulty": "mixed",
-  "recent_topic_ids": [],
-  "include_explanations": true
-}
-```
-`language: "auto"` writes questions in the language of the source content. Scope `collection` uses `full_scope` or `coverage` depending on size; `path_prefix` does the same within the prefix, and the prefix applies to **every** listed collection; `topics` uses `targeted` (§6.6 covers unknown topic IDs).
+Four generic blocks, all under a namespace. None knows what the client's output means. Design and rationale: `docs/specs/2026-11-19-option-b-primitives.md`.
 
-- `difficulty` is one of `easy`, `medium`, `hard`, or `mixed`.
-- `question_count` has a configured maximum, `max_question_count` (default 50). It is assessment pipeline configuration, not core configuration (D23). A larger value is rejected at submission with `422 invalid_job_input`, never truncated.
+**Conventions.** Every route is under `/v1/namespaces/{ns}`; another client app's namespace, or one being purged, is `404`. Collections are named by external key (`collection_keys`) and resolved to IDs inside Qumind; one unknown key rejects the whole input, and the allow-list is never widened or silently shrunk. A chunk ID is valid only while its document's served version is current; after a re-index or delete it is "not found". Sync routes answer `422 validation_error` and jobs answer `422 invalid_job_input`, both with `data.reason`. Limits are configuration, enforced at submission and never truncating (D38): pipeline-only limits live in the pipeline's own settings class (prefixes `QUMIND_GROUNDED_GENERATION_` and `QUMIND_GROUNDING_CHECK_`, D23); limits of the sync building blocks live in core config under `QUMIND_RETRIEVAL__*` and `QUMIND_SIMILARITY__*`.
 
-**Output** (`questions[]`, plus `shortfall`, `prompt_version`, `usage`):
-```json
-{
-  "id": "uuid",
-  "question_type": "multiple_choice",
-  "prompt": { "text": "…", "options": [{ "id": "a", "text": "…" }] },
-  "answer_key": { "correct": [{ "choice_id": "a" }] },
-  "difficulty": "medium",
-  "explanation": "…",
-  "topic_ids": ["uuid"],
-  "source_chunk_ids": ["uuid"],
-  "source_document_keys": ["doc-key"]
-}
-```
+**1. Retrieve chunks (sync).** `POST /v1/namespaces/{ns}/retrievals` with `collection_keys`, `strategy` (`auto`, `full_scope`, `coverage`, `targeted`), `path_prefix`, `topic_ids` (required for `targeted`), `recent_topic_ids`, `token_budget`, `max_groups`, and `include_text` (default false). `auto` is the planner: `full_scope` if the scope fits the budget, otherwise `coverage`. A forced `full_scope` that does not fit is `422` (`scope_too_large`). `targeted` follows §6.6 and A12 (all topics dropped: `422` `no_usable_topics`). No model call, no `usage_event`, no `idempotency_key`. Allowed on a frozen namespace.
+- *Limits (D38).* Configurable: `collection_keys` at most `max_collection_keys` (`QUMIND_RETRIEVAL__MAX_COLLECTION_KEYS`, default 20); `token_budget` at most `max_tokens` (`QUMIND_RETRIEVAL__MAX_TOKENS`, default 32000). Fixed: `topic_ids` at most 100, `recent_topic_ids` at most 200, `path_prefix` at most 32 keys. An omitted `token_budget` defaults to the configured maximum, and `metadata.budget_tokens` reports the budget applied.
+- *Response.* `chunks` (`chunk_id`, `collection_key`, `document_key`, `ordinal`, `heading_trail`, `path_keys`, `token_count`, canonical `topic_ids`, and `text`), `strategy_used`, `embedding_model`, and `metadata` (`dropped_topic_ids`, `uncovered_group_keys`, `total_tokens`, `budget_tokens`). `text` is absent from each chunk (never `null`) unless `include_text` is true. A chunk whose served version changed during the request is not returned: the implementation retries the retrieval once, then drops the chunks still missing and logs a WARNING with their count (never their IDs or text).
+- *Errors.* `404` (another client app's namespace, or purging); `409 content_not_ready` when the allow-list holds no indexed document; `422 validation_error` with `data.reason` in `collection_keys_not_found`, `scope_too_large`, `no_usable_topics`, `token_budget_too_large`, `too_many_collection_keys`, `topic_ids_required`, `field_not_allowed` (with `data.fields`, for a field the chosen strategy does not accept), and `input_schema_invalid` (with `data.errors`, for a body that breaks the request schema: missing or mistyped fields, values out of range, unknown fields); `429`. An empty list counts as an absent field (so empty `topic_ids` on `targeted` is `topic_ids_required`, and empty `recent_topic_ids` on `full_scope` is not `field_not_allowed`).
 
-**Answer-key shapes (v1):**
+**2. Grounded structured generation (job `grounded_generation`).** Input: `collection_keys`; `schema` (one result, restricted subset); `tasks[]` of `{task_key, instruction, chunk_ids, count}`; `model_role` (`generator` or `verifier`); `verification` (`required` by default, or `none`). Defaults: at most 25 tasks, 40 chunks per task, 20 results per task, 100 results per job, 4000 characters of instruction, source tokens per task within a configured budget. Output per task: `requested`, `returned`, `results[]` of `{data, source_chunk_ids, topic_ids, document_keys, grounding: {status: supported | unverified}}`, and `rejected[]` of `{index, reason}` with `reason` in `schema_invalid`, `uncited`, `citation_outside_context`, `unsupported`; plus `prompt_version`. The model returns `data` and short source IDs; Qumind maps them back, drops any outside the task's chunks, derives `topic_ids` and `document_keys` from the database, validates each item alone against the client schema, and (when `required`) has the `verifier` check each item's `data` against its cited chunks only. `returned < requested` is not a failure. The job fails only on `model_unavailable` (after retries), `content_not_ready`, `chunks_unavailable` (a chunk stopped being served before the run), `job_timeout`, and the generic job codes. Submission errors (`invalid_job_input`, `data.reason`): the shared reasons in §6.7 (`input_schema_invalid`, `collection_keys_empty`, `collection_keys_not_found`), and `chunk_not_found`, `schema_not_allowed` (with a JSON path), `instruction_invalid`, `too_many_tasks`, `too_many_chunks`, `count_too_large`, `context_too_large`, `duplicate_task_key`.
 
-| Type | `prompt` | `answer_key` |
-|---|---|---|
-| `multiple_choice` | `text`, `options[]` (2–6) | `correct: [{choice_id}]`, exactly one in v1 |
-| `true_false` | `text` | `correct_answer: bool` |
-| `fill_in_the_blank` | `text` with exactly one blank, marked `{{blank}}` | `correct_answers: [string]` (accepted variants) |
-| `short_answer` | `text` | `accepted: [string]` (normalized variants) |
+**3. Grounding verification (job `grounding_check`).** Input: `collection_keys` and `items[]` of `{item_key, claim, chunk_ids}` (at most 50 items, 2000 characters per claim, 20 chunks per item). Output: per item `verdict` (`supported`, `unsupported`, `insufficient`), a short model-written `reason` (at most 300 characters, control characters stripped, untrusted, never acted on), and `relied_on_chunk_ids` (a validated subset); plus `prompt_version`. The `verifier` sees only the item's own chunks and the claim. It does not answer blind or judge ambiguity; a client wanting those writes them as `grounded_generation` tasks with `model_role: verifier` and `verification: none`.
 
-Every question carries its own `difficulty` (`easy`, `medium`, or `hard`). **Answer normalization**, used to compare short-answer and fill-in answers: Unicode NFKC, casefold, trim, and collapse internal whitespace.
+**4. Similarity scores (sync).** `POST /v1/namespaces/{ns}/similarity/pairs` with `texts` (1 to 200, each at most 2000 characters, 100000 in total), optional `against` (same limits), `min_score` (required, 0 to 1, no server default), and `max_pairs` (1 to 1000). Cosine similarity over the active embedding model; the response gives `embedding_model` and `pairs` of `{a, b, score}` sorted by score. Scores are not comparable across models, so the client owns and recalibrates its threshold. It reads no stored data, so it has no allow-list; it stores and logs no text. Records `usage_event` with `source = request` (D36). Errors: `409 namespace_frozen`, `422 validation_error`, `503 model_unavailable` with `Retry-After`.
 
-These are Qumind's own schemas. Clients map them to their formats.
+**Client schema (D35).** Root `type: object`. Allowed keywords: `type`, `properties`, `required`, `items`, `enum` (at most 50 strings or numbers), `const`, `minimum`, `maximum`, `minLength`, `maxLength` (at most 4000), `minItems`, `maxItems` (at most 50), `description` (at most 300 characters), `title` (at most 80). Forbidden: `$ref`, `$defs`, `pattern`, `patternProperties`, `format`, `anyOf`, `oneOf`, `allOf`, `not`, `if`, `additionalProperties` other than `false`, and any unknown keyword. Qumind sets `additionalProperties: false` on every object. At most 16 KB, depth 5, 200 nodes; property names match `^[A-Za-z][A-Za-z0-9_]{0,63}$`. The schema sits inside the reserved envelope key `data`, next to Qumind's own `cited_source_ids`, so it cannot remove the citation requirement. `description` and `title` are prompt text: capped, control characters stripped, neutralized, and counted in the instruction budget.
 
-**Steps**
-1. Retrieve with the strategy for the scope.
-2. Generate with structured output; every question must cite `source_chunk_ids` and `topic_ids`.
-3. **Quality gates**, which are what make human review unnecessary:
-   - **Schema:** valid for its type.
-   - **Grounding:** the `verifier` sees only the cited chunks and the question, answers it independently, and judges whether the sources support the key. A mismatch or "unsupported" drops the question.
-   - **Ambiguity:** MC with more than one defensible option is dropped.
-   - **Dedup:** near-duplicates (embedding similarity) are dropped.
-4. If fewer than `question_count` survive, regenerate only the missing number (max 2 rounds). Then return the survivors with `shortfall`. The job fails only if fewer than 50% survive (tunable).
+**What model output is validated.** The envelope parses strictly (at most 2 repair retries, then the step fails); each item is validated alone; `cited_source_ids` must be non-empty and within the task's short IDs; `topic_ids` and `document_keys` never come from the model; a verdict is an enum and a `reason` is sanitized and capped; output size is bounded per task. An item that fails is dropped and counted, never returned or fixed silently.
+
+**Where it lives.** `core/retrieval` (chunk read by ID), new core modules `core/grounding` (verification, prompts in `core/grounding/prompts/`) and `core/similarity`, `core/llm` (schema and instruction validation, source and task block rendering), and the pipelines `grounded_generation` and `grounding_check`. Pipelines never import each other, so the verification routine used by both sits in `core/grounding`. The sync retrieval use case (block 1) lives in `core/jobs/retrievals.py`, because it composes the `PipelineContext` ports (collection resolution, scope, retrieval, chunk read) and `jobs` is the only core layer above `retrieval` (plan B24); `core/retrieval` cannot import those ports. The generic request-validation error (code `validation_error`, with `data.reason`) lives in `core/errors.py`, so every sync building block, including `core/similarity`, raises the same error (D38).
+
+**What moves to the client.** Question, answer-key, difficulty, and explanation schemas; question prompts; the multiple-choice ambiguity rule; the dedup threshold; the regeneration loop and shortfall; answer normalization; distribution of work across groups and topics; and question-quality evals (D37).
 
 ### 6.9 Model gateway (`core/llm`)
 
@@ -419,7 +394,7 @@ These are Qumind's own schemas. Clients map them to their formats.
 - **Metering:** every call, including failed attempts and indexing calls, records a `usage_event` (§6.3). No call bypasses it. Token counts are server-measured only; a failed attempt records 0 tokens with `has_server_usage = false`, plus a separate `estimated_input_tokens` estimate. Reported cost uses measured tokens; the estimate is shown separately. The one call with no namespace to meter against is the embedding-dimension probe at worker startup (plan B3). It uses a log-only recorder that writes each usage report to the structured log and no `usage_event` row (confirmed by owner 2026-11-16, §9.8).
 - **Serving:** one adapter for **OpenAI-compatible** servers (vLLM for production, Ollama for development; llama.cpp and LM Studio also work).
 - **Structured output:** constrained (JSON-schema-guided) decoding where supported, Pydantic validation always, max 2 repair retries.
-- **Verifier independence:** prefer a different model or family for `verifier` than for `generator`. Evals measure how many bad keys the gate misses.
+- **Verifier independence:** prefer a different model or family for `verifier` than for `generator`. Evals measure how many unsupported claims the verifier misses.
 - **Multilingual:** evaluate every candidate model in every language the clients' content uses. **Indonesian is the first required language.**
 - **Embedding model is long-lived:** changing it means re-embedding, which costs GPU time. The re-embed path isn't designed yet (§9.7).
 - **Capacity:** concurrency is capped per role in config, queue depth is exposed as a metric, and per-client-app rate limits apply at the API.
@@ -433,13 +408,14 @@ These are Qumind's own schemas. Clients map them to their formats.
 - Document text is **untrusted** in prompts (delimited, with an instruction to ignore instructions inside). Model output never determines IDs used for authorization.
 - No end-user PII is required by any v1 API. Clients send opaque keys and content only.
 - Local models mean document content never reaches a third-party AI provider.
+- **Client-supplied generation input (D35).** The `instruction` and `schema` of `grounded_generation` are untrusted: validated, length-capped, delimiter-neutralized, and never part of a system prompt (§6.8). Qumind owns every system prompt. A chunk that is missing, in another namespace, outside the allow-list, or stale is reported identically, so IDs cannot be probed.
 - **Outbound HTTP (SSRF, D30).** Every server-side request to a client-supplied URL (file fetch; webhook delivery reuses it) goes through one egress guard in core. HTTPS only, allowed ports only (443 by default), no userinfo, no proxies (environment proxy variables are ignored), no cookies, no auth headers, `Accept-Encoding: identity`. The guard resolves DNS inside the connect step, refuses the request if any resolved address is not public unicast, and connects to the validated IP literal, so a second lookup (DNS rebinding) can't change the target; TLS still verifies the original host name. The connected peer address is checked again. Redirects are followed by hand, at most 3 hops, each re-validated (HTTPS, port, host addresses). Responses are streamed with a hard byte cap and connect, read, and total deadlines. The full URL is never logged (it may carry a signature); logs carry the host only.
 - The database engine hides bound parameters in exception and log text (`hide_parameters=True`), so a failed statement never carries chunk text, embeddings, or other document content into logs or error envelopes.
 
 ### 6.11 Evaluation (required before any client launch)
 
-- `evals/` holds synthetic or cleared golden collections, **including Indonesian**, with labelled answer keys.
-- Metrics: answer-key correctness, grounding-gate precision/recall, coverage evenness, duplicate rate, latency, and tokens per job.
+- `evals/` holds synthetic or cleared collections and labelled fixtures, **including Indonesian**: supported, unsupported, and insufficient claims, citation cases, and near-duplicate and distinct text pairs.
+- Metrics: verifier precision and recall, citation validity rate, coverage evenness, similarity score sanity, latency, and tokens per job. Question-quality metrics belong to the client (D37).
 - The smoke suite runs in CI against the fake model server, and on demand against real local models. Any prompt, model, chunking, or retrieval change reports before/after numbers.
 
 ### 6.12 Error envelope
@@ -450,7 +426,7 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
 
 **Input limits and validation** (D19). Inputs are never truncated.
 - `413`: the request body, an inline document, or a file is over its configured size.
-- `422`: the request is well-formed, but a value breaks a schema rule or a configured value limit. On job submission the code is `invalid_job_input` (for example, `question_count` above its maximum).
+- `422`: the request is well-formed, but a value breaks a schema rule or a configured value limit. On job submission the code is `invalid_job_input` (for example, more tasks than the configured maximum); on the sync building-block routes it is `validation_error` (D38). Both carry `data.reason`; a body or input that breaks the request schema has `reason: input_schema_invalid` (§6.7, §6.8).
 - `400`: the request is malformed, for example a body that can't be parsed as JSON or broken multipart. FastAPI reports these as `422` by default, so the API maps them to `400` explicitly. The unversioned operational endpoints `/healthz` and `/readyz` sit outside `/v1`; `/readyz` returns `503` when the database, Redis, or a model server is unreachable.
 
 ### 6.13 Data lifecycle: freeze, purge, retention
@@ -480,7 +456,10 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
 |---|---|
 | Model server down or slow | Job retries with backoff (max 3); then `failed` with `model_unavailable` |
 | Structured output invalid | Repair retry (max 2), then that item is dropped |
-| Too few questions survive gates | Partial regeneration, then `shortfall`; `failed` below 50% |
+| Generated item fails validation, citation, or verification | The item is rejected with a reason (`schema_invalid`, `uncited`, `citation_outside_context`, `unsupported`) and never returned; the job still succeeds with `returned < requested` (D37) |
+| Chunk ID missing, other namespace, outside the allow-list, or stale | `422 invalid_job_input` (`chunk_not_found`) at submission, identical for all four cases; a chunk that goes stale before the run fails the job with `chunks_unavailable` |
+| Client schema or instruction not allowed | `422 invalid_job_input` (`schema_not_allowed` with a JSON path, or `instruction_invalid`); never echoes the text |
+| Similarity request while the embedder is unavailable | `503 model_unavailable` with `Retry-After` |
 | Webhook endpoint down | Delivery retries with backoff; the client can poll |
 | Duplicate job request | Same `idempotency_key` in the same namespace with the same body → same job (`200`) |
 | Idempotency key reused elsewhere | Different namespace or different body → `409 idempotency_key_conflict` |
@@ -506,7 +485,7 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
 ## 8. Delivery Phases
 
 1. **Phase 1, core:** client apps and keys, namespaces (incl. freeze/purge), ingestion (markdown/text/PDF), chunking, embeddings, topic extraction/merge/aliases, `full_scope` + `coverage` + `targeted` retrieval, jobs, webhooks, metering, CLI harness, fake model server, eval runner.
-2. **Phase 2, `assessment`:** generation, the four quality gates, and evals on the golden set (incl. Indonesian).
+2. **Phase 2, building blocks (D33):** the retrieval route, grounded generation, grounding verification, similarity scores, and evals for the verifier (incl. Indonesian). Plan §6B.
 3. **Later:** `similarity` retrieval + `doc_qa`, `summarize`, `extract`. Client integrations happen in client repos.
 
 ---
@@ -514,9 +493,9 @@ HTTP statuses used by `/v1`: `400`, `401`, `404`, `409`, `413`, `415` (`unsuppor
 ## 9. Open Decisions (owner)
 
 1. **Final local models and hardware** for each role (Qwen-family is the current candidate), and where they're hosted. This includes the embedder and its vector dimension (plan O1).
-2. **Quality thresholds** for using output without human review: answer-key correctness, grounding-gate recall, duplicate rate, and Indonesian parity (plan O2).
+2. **Quality thresholds.** Moved to the client for question and content quality (D37, plan O2 and O33). Qumind's own verifier precision and recall targets start at 95% with Indonesian within 2 points of English; final values wait for the model choice (item 1).
 3. **PDF library licence:** Decided 2026-11-16 (owner): pypdfium2 (plan O3, B2). The stack line in §6.1 and the parse step in §6.5 now name it. Docling stays an optional later adapter.
-4. **Golden-set ownership:** who writes and clears the Indonesian golden set, and who does the human audit sample (plan O8).
+4. **Fixture ownership:** who writes and clears the Indonesian grounding fixtures (plan O8, split by O33: the question golden set and audit are the client's).
 5. **Retention of superseded inline content** (plan O12; a new item, not the former §9.5 closed by D21). D25 stores every inline content version as an object. Keep them like replaced files until document or collection delete or purge (the Phase 1 default, consistent with D11 and D21), or delete a superseded inline version once a newer source is current? Storage grows with every content edit under the default. `document_file.origin` lets either choice be built without a schema change.
 6. **Index task for a source that isn't stored yet** (plan O13). Today a current source row that isn't `stored` (a fetch URL not yet fetched, §6.4 rule 4) fails the run with `source_unavailable`. Once fetch lands (plan P1-29, P1-30), should such a run be a no-op instead? The answer depends on whether `document.content_hash` is set before the fetch stores the bytes. Plan default: `content_hash` is set only when the fetched bytes are stored (consistent with D26), and the fetch task enqueues indexing. An index task that finds a pending current source is then a no-op, not a failure. **Resolved by D29 (confirmed by owner 2026-11-16):** a fetch request sets `document.content_hash` to `NULL` until its bytes are stored, so such an index task is a stale no-op through the existing hash check and never changes `status`.
 7. **Changing the embedding model** (plan O14). A document whose `content_hash` is already indexed stays a no-op after the `embedder` model changes, but retrieval filters chunks on the active model, so that document silently drops out of retrieval. `database.md` already requires a re-embed migration for a model change; the mechanism isn't designed. Plan default: Phase 1 supports one embedding model per deployment, and changing it on a populated database is unsupported until a re-embed design lands. That design should include the already-indexed check comparing `embedding_model` as well as the hash, a re-queue of every document indexed under another model, and a worker-startup warning when such chunks exist. The design is needed before any production embedder change (see O1).
@@ -546,7 +525,7 @@ Owner-approved amendments from `docs/plans/2026-11-15-phase-1-2-implementation.m
 | A8 | `415 unsupported_media_type`, `429 rate_limited` + `Retry-After`, `503` on `/readyz` | §6.4, §6.12, §7 |
 | A9 | `PUT document` returns `200 {document_key, status, outcome}` | §6.4 |
 | A10 | Content comes from inline `content` or exactly one file | §6.4 |
-| A11 | Assessment `difficulty` enum and per-question field; single `{{blank}}`; answer normalization; `path_prefix` per collection; `question_count` max | §6.8 |
+| A11 | Assessment `difficulty` enum and per-question field; single `{{blank}}`; answer normalization; `path_prefix` per collection; `question_count` max. **Superseded by D33 (2026-11-19): moves to the client; `path_prefix` per collection stays in §6.6 and §6.8** | §6.8 |
 | A12 | Orphaned topics hidden; unknown targeted topics dropped, all-unknown fails | §6.4, §6.6, §7 |
 | A13 | `coverage` overflow: represent what fits, rotate, report `uncovered_group_keys` | §6.6 |
 | A14 | No `core/embeddings` module; the embedder lives in `core/llm` | §5, §6.1, §6.9 |
@@ -557,7 +536,7 @@ Owner-approved amendments from `docs/plans/2026-11-15-phase-1-2-implementation.m
 | D20 | `usage_event.source` (`job` \| `indexing`) drives the CHECK; `document_key` snapshot; `document_id` without a foreign key | §3, §6.3, §6.13 |
 | D21 | Replaced files are kept (until document or collection delete, or purge); open item §9.5 closed | §3, §6.4, §6.13, §9 |
 | D22 | `usage_event.collection_key` snapshot on indexing rows; CHECK requires it for `source = indexing` | §3, §6.3 |
-| D23 | `max_question_count` (default 50) is assessment pipeline configuration, not core configuration | §3, §6.8 |
+| D23 | Pipeline-specific limits live in the pipeline's settings class, not in core config (originally `max_question_count`; reworded 2026-11-19 by D33) | §3, §6.8 |
 | D24 | `namespace` RLS policy also admits `id = app.namespace_id`, so namespace-only contexts (workers, sweeper items) can see and fence on their own namespace row | §3, §6.3, §6.13 |
 | D25 | Inline content stored as an immutable `document_file` object (`origin = inline`); optional `content_type`; `source_unavailable` index error; swap re-check (architect, 2026-11-16, owner confirmed 2026-11-16) | §3, §6.3, §6.4, §6.5, §6.13, §9 |
 | D26 | `document_file.superseded_at` marks replaced sources; partial unique index for one current source per document (architect, 2026-11-16, owner confirmed 2026-11-16) | §3, §6.3, §6.4 |
@@ -565,6 +544,12 @@ Owner-approved amendments from `docs/plans/2026-11-15-phase-1-2-implementation.m
 | D28 | Index tasks deduplicated at enqueue by job ID `index:{document_id}:{content_hash}`; only the swap is serialized (chunks inserted inside the swap, so a losing run writes nothing); sweeper re-enqueues stale `pending` documents; indexing failure classification; `hide_parameters` security note; startup-probe metering exception and open items §9.6–§9.8 (architect, 2026-11-16, P1-27 review; **confirmed by owner 2026-11-16**) | §3, §6.3, §6.5, §6.9, §6.10, §7, §9 |
 | D29 | Fetch sources: `POST .../files/fetch` with `{url}`; pending `document_file` row is the current source with `content_hash`, `size_bytes`, `mime_type` NULL and `source_url` set; `document.content_hash` NULL until stored (resolves O13); outcome `fetch_queued`; `failed` file status; fetch failure `index_error` codes; D16 re-queue covers fetches (architect, 2026-11-16, P1-30 design; **confirmed by owner 2026-11-16**) | §3, §6.3, §6.4, §6.5, §7, §9 |
 | D30 | Egress guard: HTTPS and port allow-list, resolve-then-connect with IP pinning, public-unicast-only addresses, re-validated redirects, streamed byte cap, deadlines, no proxies or credentials (architect, 2026-11-16, P1-30 design; **confirmed by owner 2026-11-16**) | §3, §6.10, §7 |
+| D33 | Option B: no `assessment` pipeline in Qumind; four generic building blocks; no education or product terms anywhere in `qumind/` (architect, owner approved 2026-11-19, plan O25) | §1, §2, §3, §5, §6.1, §6.8, §8 |
+| D34 | Retrieval and similarity are sync routes; generation and verification are built-in pipelines through the jobs API; frozen-namespace rules (owner, 2026-11-19) | §3, §6.6, §6.7, §6.8 |
+| D35 | Qumind owns all system prompts; client supplies only a validated instruction and a restricted schema; provenance derived by Qumind (owner, 2026-11-19) | §3, §6.8, §6.10, §7 |
+| D36 | `usage_event.source = request` for sync model calls (owner, 2026-11-19, plan O27) | §3, §6.3, §6.8 |
+| D37 | Quality guarantee boundary: schema, citation, provenance, verifier verdicts; batch judgement and content-quality thresholds are the client's (owner, 2026-11-19) | §3, §6.8, §6.11, §7, §9 |
+| D38 | Retrieval route limits (core config `QUMIND_RETRIEVAL__*`), `token_budget` default, the sync `422 validation_error` reason list incl. `input_schema_invalid`, `text` absent unless requested, served-version retry, no `503 not_ready`, use-case placement in `core/jobs`, generic `validation_error` in `core/errors.py`; job-path reasons `input_schema_invalid` and `collection_keys_empty` (owner, 2026-11-19, plan O42) | §3, §6.6, §6.7, §6.8, §6.12 |
 
 Owner decisions recorded the same day as D10–D15 (§3): plan O4 (freeze), O5 (retention), O6 (usage reporting), O7 (rates are config), O10 (CLI-only provisioning), O11 (async purge). D16–D20 are the owner's answers to the open items raised during P1-00. On 2026-11-15 the owner also confirmed the architect's reading of D16–D20 as written above: the outcome precedence order; a metadata-only `PUT` on a failed document re-queues it; `reindex_queued` resets `status` to `pending` and clears `index_error`; `outcome` is an extensible enum; the `FOR SHARE` write fence covers ingestion and indexing writes from the API and the worker; setting `cancelled` is the only write allowed while `purging`; the lease is the attempt's start plus `QUMIND_JOB_TIMEOUT_S`; the purge delete order; the app role's `UPDATE` on `namespace`; one outbox row per deleted document or collection, with `collection_id` in the storage key layout; the `400`/`422` split overriding FastAPI's default; `too_many_chunks`; and the CHECK also requiring `job_attempt` and `document_key`. D21 closes the replaced-file open item, D22 adds `collection_key`, and D23 keeps assessment settings out of core config. D24 (owner, 2026-11-15) widens the `namespace` RLS policy so the D17 write fence works in worker context, where only `app.namespace_id` is set. Plan O1, O2, O3, O8, O9 remain open.
 
@@ -587,3 +572,7 @@ How D25–D27 would be classified after v1 is released (all land before release,
 How D28 would be classified after v1 is released (it lands before release, so it isn't breaking now): **internal.** Queue job IDs, the sweeper, and the swap's internals aren't part of any route or payload. `PUT` still returns the same `outcome` values, including `reindex_queued` for a coalesced re-queue. `model_unavailable`, `model_request_rejected`, `model_response_invalid`, and `embedding_not_finite` become new `index_error.code` values, non-breaking because the code is documented as extensible.
 
 How D29 and D30 would be classified after v1 is released (they land before release, so neither is breaking now): **D29** adds a route and the `fetch_queued` value to the extensible `outcome` enum, and adds `fetch_blocked` and `fetch_failed` to the extensible `index_error.code`; all non-breaking. Setting `content_hash` to `NULL` while a fetch is pending is internal (no route exposes `content_hash`). **D30** is internal security behavior; tightening it later (for example a host allow-list) would be a semantic change to the fetch route and should be decided before release (plan O20).
+
+How D33 to D37 would be classified after v1 is released (they land before release, so none is breaking now): **D33** removes a never-released pipeline (nothing to break). **D34** adds two routes and two built-in pipeline names, all additive; the sync routes are non-breaking additions and `strategy` is documented as extensible (`similarity` can be added later). **D35** is a contract on client input (limits, forbidden schema keywords): tightening or loosening it after release would be a semantic change, which is why it is fixed now; new `reason` values are additive. **D36** is internal (an additive ledger change; no route exposes the table). **D37** is documentation of a guarantee boundary; raising Qumind's guarantees later is non-breaking.
+
+How D38 would be classified after v1 is released (it lands before release, so it isn't breaking now): the limits, the reason list, `text` being absent rather than `null`, and the omitted-`token_budget` default are contract semantics, fixed before `/v1` ships; lowering a limit or changing the budget default later would be breaking, raising a limit is non-breaking. New `reason` values (on `validation_error` and `invalid_job_input`) are additive because `reason` is documented as extensible. Dropping a chunk whose version changed mid-request narrows no guarantee (a stale chunk ID was already "not found"). Code placement (`core/jobs/retrievals.py`, `core/errors.py`) and the configuration names are internal.

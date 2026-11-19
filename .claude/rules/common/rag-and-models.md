@@ -15,7 +15,7 @@
 
 ## Prompts
 
-- Prompts are files under `pipelines/<name>/prompts/` (or `core/topics/prompts/`), with a version in the filename or front-matter (e.g. `generate_questions.v3.md`).
+- Prompts are files under `pipelines/<name>/prompts/` (or `core/topics/prompts/`), with a version in the filename or front-matter (e.g. `generate.v3.md.j2`).
 - Changing a prompt means bumping its version and running the eval smoke suite. Record the prompt version in job output metadata.
 - No product vocabulary in core prompts.
 - Source content goes in delimited blocks with IDs, so the model can cite `source_chunk_ids`.
@@ -34,15 +34,14 @@
 - Always respect a token budget; never send unbounded context.
 - Filtering by namespace and collection allow-list happens before ranking (see isolation rules).
 
-## Quality gates (assessment)
+## Built-in checks
 
-Gates run in this order and drop failing items. They never "fix" them silently:
-1. **Schema**: valid for its type.
-2. **Grounding**: the `verifier` answers using only the cited chunks; a mismatch or "unsupported" verdict drops the question.
-3. **Ambiguity**: more than one defensible MC option drops the question.
-4. **Dedup**: near-duplicates are dropped.
+Checks run in this order and drop failing items. They never "fix" them silently:
+1. **Schema**: each item is validated alone against the client's schema.
+2. **Citation**: `cited_source_ids` is non-empty and a subset of the task's chunks; `topic_ids` and `document_keys` are derived from the database.
+3. **Grounding verification**: the `verifier` sees only the cited chunks and the item; anything not `supported` is dropped. Inline by default; an explicit opt-out marks items `unverified`.
 
-Prefer a different model for `verifier` than for `generator`. Report shortfall honestly in the output.
+Failing items are reported with a reason code, never returned. Qumind does not judge a batch (no shortfall rule, no ambiguity or dedup gate); those belong to the client. Prefer a different model for `verifier` than for `generator`.
 
 ## Metering
 
@@ -55,5 +54,5 @@ Concurrency per model role is capped in config. Never fan out unbounded parallel
 ## Evals
 
 - `evals/` holds synthetic or cleared golden sets, covering every language client content uses (**Indonesian is the first required language**).
-- Metrics: answer-key correctness, grounding-gate precision/recall, coverage evenness, duplicate rate, latency, and tokens per job.
+- Metrics: verifier precision and recall on seeded supported, unsupported, and insufficient fixtures, citation validity rate, coverage evenness, similarity score sanity, latency, and tokens per job. Question-quality metrics are the client's.
 - Any change to prompts, models, chunking, topic merge, or retrieval must pass the smoke suite; report the before/after numbers in the PR.
