@@ -12,9 +12,9 @@ handlers (``evals.stack``). Phase 1 metrics, per language (and budget where it a
   ``recent_topic_ids`` series), series group recall, budget use, targeted evidence recall
   and precision at budget, unmatched concepts, and strategy latency.
 
-Not measured here (Phase 2, P2-10/P2-11, needs the ``assessment`` pipeline): answer-key
-correctness, grounding and ambiguity gate precision/recall, question duplicate rate, tokens
-per job, shortfall. ``similarity`` (hybrid + rerank) recall waits for that strategy.
+Not measured here (Phase 2 building-block evals, plan section 6B): verifier precision and
+recall, citation validity, similarity score sanity, tokens per job. ``similarity`` (hybrid + rerank)
+recall waits for that strategy.
 """
 
 import asyncio

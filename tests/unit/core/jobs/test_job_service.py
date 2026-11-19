@@ -313,6 +313,7 @@ async def test_schema_violation_is_invalid_job_input_without_echoing_values(h: H
         await _submit(h, _ns(), count="secret-not-an-int")
 
     assert exc.value.code == "invalid_job_input"
+    assert exc.value.data["reason"] == "input_schema_invalid"
     assert "secret-not-an-int" not in repr(exc.value.data)
     assert h.store.rows == {}
 

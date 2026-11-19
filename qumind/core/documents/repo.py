@@ -91,6 +91,17 @@ class CollectionRepo:
         )
         return (await session.execute(stmt)).scalar_one_or_none()
 
+    async def ids_for_keys(
+        self, session: AsyncSession, namespace_id: uuid.UUID, keys: Sequence[str]
+    ) -> dict[str, uuid.UUID]:
+        """External key to id for the keys that exist in the namespace, in one query."""
+        if not keys:
+            return {}
+        stmt = select(Collection.external_key, Collection.id).where(
+            Collection.namespace_id == namespace_id, Collection.external_key.in_(keys)
+        )
+        return {key: cid for key, cid in await session.execute(stmt)}
+
     async def get_by_id(
         self, session: AsyncSession, namespace_id: uuid.UUID, collection_id: uuid.UUID
     ) -> Collection | None:

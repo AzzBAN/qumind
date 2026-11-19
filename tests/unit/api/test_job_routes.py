@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
+from qumind.core.jobs.errors import CollectionKeysEmpty, CollectionKeysNotFound
 from qumind.core.jobs.pipeline import PipelineContext, PipelineRegistration
 from qumind.core.jobs.registry import PipelineRegistry
 from tests.fakes.echo_pipeline import ECHO_PIPELINE
@@ -71,6 +72,7 @@ async def test_post_job_passes_normalized_input_to_the_job_layer(
         "collection_ids": [COLLECTION],
         "embedding_model": "embed-v1",
         "max_tokens": 4000,
+        "collection_keys": [],
     }
 
 
@@ -118,6 +120,7 @@ async def test_post_job_with_input_value_error_returns_422_invalid_job_input(
     assert response.status_code == 422
     body = response.json()
     assert body["code"] == "invalid_job_input"
+    assert body["data"]["reason"] == "input_schema_invalid"
     assert body["data"]["errors"][0]["loc"][-1] == "max_tokens"
     assert _jobs(make_client).calls == []
 
@@ -310,6 +313,7 @@ async def test_nested_union_or_literal_error_inside_input_stays_invalid_job_inpu
 
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_job_input"
+    assert response.json()["data"]["reason"] == "input_schema_invalid"
 
 
 async def test_get_job_with_unexpected_extra_key_in_stored_error_does_not_fail(
@@ -344,3 +348,32 @@ async def test_get_job_error_without_data_reports_null_data(make_client: ClientF
     response = await client.get(f"{URL}/{job_id}", headers=HEADERS)
 
     assert response.json()["error"]["data"] is None
+
+
+async def test_collection_keys_not_found_maps_to_422_invalid_job_input(
+    make_client: ClientFactory,
+) -> None:
+    client = make_client()
+    _jobs(make_client).submit_error = CollectionKeysNotFound(["ghost"])
+
+    response = await client.post(URL, json=_body(), headers=HEADERS)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_job_input"
+    assert response.json()["data"] == {
+        "reason": "collection_keys_not_found",
+        "collection_keys": ["ghost"],
+    }
+
+
+async def test_collection_keys_empty_maps_to_422_invalid_job_input(
+    make_client: ClientFactory,
+) -> None:
+    client = make_client()
+    _jobs(make_client).submit_error = CollectionKeysEmpty()
+
+    response = await client.post(URL, json=_body(), headers=HEADERS)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_job_input"
+    assert response.json()["data"] == {"reason": "collection_keys_empty", "collection_keys": []}

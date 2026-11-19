@@ -226,6 +226,7 @@ async def test_schema_violation_returns_422(make_client: ClientFactory) -> None:
     assert resp.status_code == 422
     assert body["code"] == "validation_error"
     assert body["data"]["errors"][0]["loc"] == ["body", "count"]
+    assert body["data"]["reason"] == "input_schema_invalid"
     assert "999" not in resp.text
 
 

@@ -15,6 +15,7 @@ from qumind.api.v1.responses import (
     TOO_LARGE,
     UNAUTHORIZED,
     error,
+    invalid,
 )
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.documents.schemas import (
@@ -33,7 +34,7 @@ _NOT_FOUND = error(
     "namespaces and namespaces being deleted), `collection_not_found`, or `document_not_found`"
 )
 _PURGING = error("`namespace_purging`: the namespace is being deleted; retry later")
-_INVALID = error(
+_INVALID = invalid(
     "`validation_error`: a key or body field is missing, malformed, or not allowed (for "
     "example `null` for `content`, `path`, or `metadata`, or an unknown `content_type`)"
 )

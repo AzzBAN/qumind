@@ -256,3 +256,23 @@ async def test_get_cancelled_job_returns_404_namespace_not_found(
 
     assert response.status_code == 404
     assert response.json()["code"] == "namespace_not_found"
+
+
+async def test_post_job_with_unknown_collection_key_returns_422_invalid_job_input(
+    api: httpx.AsyncClient, seed_app: SeedApp
+) -> None:
+    app = await seed_app("a")
+    await api.put("/v1/namespaces/ns", headers=app.headers)
+
+    response = await api.post(
+        "/v1/namespaces/ns/jobs",
+        json=_body(collection_keys=["ghost"]),
+        headers=app.headers,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_job_input"
+    assert response.json()["data"] == {
+        "reason": "collection_keys_not_found",
+        "collection_keys": ["ghost"],
+    }

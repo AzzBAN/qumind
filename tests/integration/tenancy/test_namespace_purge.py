@@ -439,6 +439,9 @@ def _runner(
             recorder=Unused(),
             logger=structlog.get_logger(),
             namespace_status=status,
+            collections=Unused(),
+            chunks=Unused(),
+            embedding_model="m",
         )
 
     return JobRunner(

@@ -16,6 +16,7 @@ from qumind.api.v1.responses import (
     TOO_LARGE,
     UNAUTHORIZED,
     error,
+    invalid,
 )
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.ingestion.parsers import SUPPORTED_MEDIA_TYPES
@@ -37,10 +38,10 @@ _UNSUPPORTED = error(
     "`unsupported_media_type`: the file's media type is not supported; `data.supported` lists "
     "the accepted types"
 )
-_INVALID = error(
+_INVALID = invalid(
     "`validation_error` (the `file` field is missing) or `empty_file` (the file has no bytes)"
 )
-_INVALID_FETCH = error(
+_INVALID_FETCH = invalid(
     "`validation_error` (the `url` field is missing, over 2048 characters, or an unknown field "
     "was sent) or `invalid_fetch_url` (the URL can never be fetched: not HTTPS, has credentials, "
     "names a local or private address, or uses a port that is not allowed)"

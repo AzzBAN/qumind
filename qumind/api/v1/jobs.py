@@ -25,6 +25,7 @@ from qumind.api.v1.responses import (
     TOO_LARGE,
     UNAUTHORIZED,
     error,
+    invalid,
 )
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.jobs.operations import JobDetail
@@ -45,7 +46,9 @@ class JobRequest(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    pipeline: str = Field(description="Name of the pipeline to run", examples=["assessment"])
+    pipeline: str = Field(
+        description="Name of the pipeline to run", examples=["grounded_generation"]
+    )
     idempotency_key: str = Field(
         min_length=1,
         max_length=MAX_IDEMPOTENCY_KEY_LENGTH,
@@ -97,7 +100,9 @@ class JobResponse(BaseModel):
     job_id: uuid.UUID = Field(
         description="ID of the job", examples=["9f0f2f0e-3f5d-4c3b-8a53-1d1f6a2f3e22"]
     )
-    pipeline: str = Field(description="Pipeline that runs the job", examples=["assessment"])
+    pipeline: str = Field(
+        description="Pipeline that runs the job", examples=["grounded_generation"]
+    )
     status: JobStatusName = Field(
         description="`queued`, `running`, `succeeded` or `failed`",
         examples=["succeeded"],
@@ -147,11 +152,12 @@ _CONFLICT_POST = error(
     "`namespace_frozen` (the namespace rejects new jobs), `idempotency_key_conflict` (the key "
     "was used with a different request or in another namespace) or `namespace_purging`"
 )
-_INVALID_POST = error(
+_INVALID_POST = invalid(
     "`invalid_job_input` (the pipeline's `input` breaks its schema or a value limit) or "
-    "`validation_error` (the envelope or the path is malformed)"
+    "`validation_error` (the envelope or the path is malformed)",
+    job=True,
 )
-_INVALID_GET = error("`validation_error`: a key or the job ID in the path is malformed")
+_INVALID_GET = invalid("`validation_error`: a key or the job ID in the path is malformed")
 
 
 def _input_example(input_schema: type[BaseModel]) -> dict[str, Any]:

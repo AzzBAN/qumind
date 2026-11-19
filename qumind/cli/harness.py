@@ -5,8 +5,8 @@ so ingestion and job runs use exactly the services the worker uses, then prints 
 It needs the same environment as the worker (database URLs, model roles), plus Postgres; it
 does not need Redis or a worker process.
 
-``assess`` runs a registered pipeline by name. The ``assessment`` pipeline is Phase 2, so in
-Phase 1 it exits with "pipeline not available" unless something registered it.
+``assess`` runs a registered pipeline by name and exits with "pipeline not available" when
+no pipeline of that name is registered.
 """
 
 import asyncio
@@ -237,7 +237,7 @@ def _print_context(context: RetrievedContext) -> None:
 
 def assess(
     client_app: Annotated[uuid.UUID, typer.Option("--client-app", help="Client app ID.")],
-    pipeline: Annotated[str, typer.Option("--pipeline")] = "assessment",
+    pipeline: Annotated[str, typer.Option("--pipeline", help="Registered pipeline name.")],
     namespace: NamespaceOpt = DEFAULT_NAMESPACE,
     job_input: Annotated[str, typer.Option("--input", help="Pipeline input as JSON.")] = "{}",
     idempotency_key: Annotated[str | None, typer.Option("--idempotency-key")] = None,

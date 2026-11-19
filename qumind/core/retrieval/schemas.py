@@ -6,7 +6,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-__all__ = ["RetrievalMetadata", "RetrievalScope", "RetrievedChunk", "RetrievedContext"]
+__all__ = [
+    "ChunksByIds",
+    "RetrievalMetadata",
+    "RetrievalScope",
+    "RetrievedChunk",
+    "RetrievedContext",
+    "ServedChunk",
+    "UsableTopics",
+]
 
 type StrategyName = Literal["full_scope", "coverage", "targeted"]
 
@@ -77,3 +85,43 @@ class RetrievalMetadata:
 class RetrievedContext:
     chunks: tuple[RetrievedChunk, ...]
     metadata: RetrievalMetadata
+
+
+@dataclass(frozen=True, slots=True)
+class ServedChunk:
+    """A chunk read by ID with the canonical topic IDs linked to it (D35).
+
+    ``topic_ids`` come from the database, never from model output: live topics in the
+    allow-list linked to this chunk, heaviest link first. Links always point at canonical
+    topics (a merge moves them), so alias IDs never appear here.
+    """
+
+    chunk: RetrievedChunk
+    topic_ids: tuple[uuid.UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ChunksByIds:
+    """The result of reading chunks by ID (spec §6.8).
+
+    ``chunks`` follow the requested order, each ID once. ``missing`` lists, in requested
+    order, every requested ID the scope does not serve: unknown, in another namespace, outside
+    the allow-list, stale (not the document's served version), or embedded with another model.
+    These cases are deliberately indistinguishable, so IDs cannot be probed.
+    """
+
+    chunks: tuple[ServedChunk, ...]
+    missing: tuple[uuid.UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class UsableTopics:
+    """Which requested topics ``targeted`` can use (B31).
+
+    ``canonical`` are the canonical IDs it would search (first-seen order, once each);
+    ``dropped`` are the requested IDs it would drop and report: unknown, outside the allow-list
+    or another namespace (indistinguishable), and orphaned.
+    """
+
+    canonical: tuple[uuid.UUID, ...]
+    dropped: tuple[uuid.UUID, ...]

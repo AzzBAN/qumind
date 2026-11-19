@@ -41,6 +41,8 @@ async def test_build_app_warns_once_in_production_for_roles_without_api_key() ->
 
 async def test_build_app_does_not_warn_in_development() -> None:
     with capture_logs() as logs:
-        await build_and_close(Env.DEVELOPMENT, {ModelRole.GENERATOR: role(None)})
+        await build_and_close(
+            Env.DEVELOPMENT, {ModelRole.GENERATOR: role(None), ModelRole.EMBEDDER: role(None)}
+        )
 
     assert [e for e in logs if e["event"] == AUTH_MISSING_EVENT] == []

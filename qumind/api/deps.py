@@ -18,6 +18,7 @@ from qumind.core.documents.schemas import (
 )
 from qumind.core.ingestion.reads import CollectionStatusRead
 from qumind.core.jobs.operations import JobDetail
+from qumind.core.jobs.retrievals import RetrievalQuery, RetrievalResult
 from qumind.core.jobs.schemas import SubmitResult
 from qumind.core.tenancy.schemas import NamespaceRead
 from qumind.core.topics.listing import DEFAULT_PAGE_SIZE, TopicPage
@@ -138,6 +139,19 @@ class JobApiOperations(Protocol):
     async def get(
         self, client_app_id: uuid.UUID, namespace_key: str, job_id: uuid.UUID
     ) -> JobDetail: ...
+
+
+class RetrievalApiOperations(Protocol):
+    """Satisfied by ``core.jobs.retrievals.RetrievalOperations``."""
+
+    async def retrieve(
+        self, client_app_id: uuid.UUID, namespace_key: str, query: RetrievalQuery
+    ) -> RetrievalResult: ...
+
+
+def get_retrievals(request: Request) -> RetrievalApiOperations:
+    operations: RetrievalApiOperations = request.app.state.retrievals
+    return operations
 
 
 def get_jobs(request: Request) -> JobApiOperations:

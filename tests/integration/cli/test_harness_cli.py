@@ -185,8 +185,10 @@ async def test_cli_retrieve_does_not_read_another_client_apps_namespace(
     assert "chunks: 0" in result.stdout
 
 
-async def test_cli_assess_reports_pipeline_not_available_in_phase_1(env: dict[str, str]) -> None:
-    result = await _cli(env, "assess", "--client-app", str(uuid.uuid4()))
+async def test_unregistered_pipeline_reports_not_available(env: dict[str, str]) -> None:
+    result = await _cli(
+        env, "assess", "--client-app", str(uuid.uuid4()), "--pipeline", "unregistered"
+    )
 
     assert result.exit_code == 1
-    assert "pipeline not available: assessment" in result.stderr
+    assert "pipeline not available: unregistered" in result.stderr

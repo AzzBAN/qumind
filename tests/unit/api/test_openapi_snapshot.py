@@ -117,13 +117,18 @@ _NAMESPACE_LEVEL_PATHS = {
 }
 
 
+# Reads that use POST only because of their body: no write, so no write fence and no purging 409.
+_READ_ONLY_POST_PATHS = {"/v1/namespaces/{namespace}/retrievals"}
+
+
 def test_every_fenced_write_route_documents_409_namespace_purging() -> None:
     spec = build_openapi()
 
     writes = [
         (path, method, op)
         for path, item in spec["paths"].items()
-        if path.startswith("/v1/namespaces/{namespace}/") and path not in _NAMESPACE_LEVEL_PATHS
+        if path.startswith("/v1/namespaces/{namespace}/")
+        and path not in _NAMESPACE_LEVEL_PATHS | _READ_ONLY_POST_PATHS
         for method, op in item.items()
         if method != "get"
     ]

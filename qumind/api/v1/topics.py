@@ -17,6 +17,7 @@ from qumind.api.v1.responses import (
     TOO_LARGE,
     UNAUTHORIZED,
     error,
+    invalid,
 )
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.ingestion.reads import MAX_FAILED_DOCUMENTS, CollectionStatusRead
@@ -33,11 +34,11 @@ _NOT_FOUND = error(
     "namespaces and namespaces being deleted) or `collection_not_found`"
 )
 _PURGING = error("`namespace_purging`: the namespace is being deleted; retry later")
-_INVALID_LIST = error(
+_INVALID_LIST = invalid(
     "`validation_error` (`limit` outside 1 to 100, or a key is malformed) or `invalid_cursor` "
     "(the cursor was not issued by this API)"
 )
-_INVALID = error("`validation_error`: a key in the path is malformed")
+_INVALID = invalid("`validation_error`: a key in the path is malformed")
 
 
 class TopicResponse(BaseModel):
@@ -72,7 +73,7 @@ class FailedDocumentResponse(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     document_key: str = Field(
-        description="The client-supplied key of the document", examples=["chapter-3"]
+        description="The client-supplied key of the document", examples=["guide-3"]
     )
     code: str = Field(
         description="Stable, extensible code of the document's `index_error`",

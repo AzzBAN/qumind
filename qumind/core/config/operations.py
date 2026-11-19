@@ -14,6 +14,8 @@ DEFAULT_TOPIC_WINDOW_OVERLAP_CHUNKS = 1
 DEFAULT_TOPIC_MAX_OUTPUT_TOKENS = 1536
 DEFAULT_TOPIC_MERGE_SIMILARITY = 0.85
 DEFAULT_RATE_LIMIT = 600
+DEFAULT_MAX_COLLECTION_KEYS = 20  # option B spec §1.1
+DEFAULT_MAX_RETRIEVAL_TOKENS = 32000
 DEFAULT_RATE_LIMIT_WINDOW_S = 60
 DEFAULT_REDIS_TIMEOUT_S = 1.0
 DEFAULT_ENQUEUE_TIMEOUT_S = 3.0
@@ -136,6 +138,25 @@ class PurgeSettings(BaseModel):
     lock_timeout_s: float = Field(default=DEFAULT_PURGE_LOCK_TIMEOUT_S, gt=0)
     max_tries: int = Field(default=DEFAULT_PURGE_MAX_TRIES, ge=1)
     task_timeout_s: float = Field(default=DEFAULT_PURGE_TASK_TIMEOUT_S, gt=0)
+
+
+class RetrievalSettings(BaseModel):
+    """Limits of the sync retrieval route (option B spec §1.1).
+
+    Environment: ``QUMIND_RETRIEVAL__<FIELD>``. A request over a limit is a ``422``, never
+    truncated.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_collection_keys: int = Field(
+        default=DEFAULT_MAX_COLLECTION_KEYS, ge=1, description="Most collection keys per request"
+    )
+    max_tokens: int = Field(
+        default=DEFAULT_MAX_RETRIEVAL_TOKENS,
+        ge=1,
+        description="Largest `token_budget` a request may ask for",
+    )
 
 
 class RateLimitSettings(BaseModel):

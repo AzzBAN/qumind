@@ -27,6 +27,7 @@ from qumind.core.documents.schemas import (
 from qumind.core.ingestion.reads import CollectionStatusRead
 from qumind.core.jobs.operations import JobDetail
 from qumind.core.jobs.registry import ENTRY_POINT_GROUP, PipelineRegistry
+from qumind.core.jobs.retrievals import RetrievalQuery, RetrievalResult
 from qumind.core.jobs.schemas import SubmitResult
 from qumind.core.tenancy.schemas import NamespaceRead
 from qumind.core.topics.listing import DEFAULT_PAGE_SIZE, TopicPage
@@ -137,6 +138,11 @@ class _Unused:
     ) -> JobDetail:
         raise NotImplementedError
 
+    async def retrieve(
+        self, client_app_id: uuid.UUID, namespace_key: str, query: RetrievalQuery
+    ) -> RetrievalResult:
+        raise NotImplementedError
+
 
 def _own_pipelines() -> PipelineRegistry:
     """Pipelines shipped by this distribution only, so the snapshot never depends on whatever
@@ -170,6 +176,7 @@ def build_openapi(pipelines: PipelineRegistry | None = None) -> dict[str, Any]:
         documents=_Unused(),
         reads=_Unused(),
         jobs=_Unused(),
+        retrievals=_Unused(),
         pipelines=pipelines if pipelines is not None else _own_pipelines(),
     )
     spec: dict[str, Any] = json.loads(json.dumps(app.openapi()))

@@ -17,6 +17,7 @@ from qumind.api.deps import (
     JobApiOperations,
     NamespaceOperations,
     ReadinessCheck,
+    RetrievalApiOperations,
 )
 from qumind.api.errors import ErrorEnvelope, register_exception_handlers
 from qumind.api.middleware import BodySizeLimitMiddleware, RequestIdMiddleware
@@ -31,6 +32,7 @@ from qumind.api.v1 import documents as document_routes
 from qumind.api.v1 import files as file_routes
 from qumind.api.v1 import jobs as job_routes
 from qumind.api.v1 import namespaces as namespace_routes
+from qumind.api.v1 import retrievals as retrieval_routes
 from qumind.api.v1 import topics as topic_routes
 from qumind.core.auth.service import AuthService
 from qumind.core.config import Settings
@@ -46,7 +48,9 @@ from qumind.core.jobs.commands import JobCommands
 from qumind.core.jobs.context import PipelineContextFactory
 from qumind.core.jobs.operations import JobOperations
 from qumind.core.jobs.registry import PipelineRegistry
+from qumind.core.jobs.retrievals import RetrievalOperations
 from qumind.core.jobs.service import JobService
+from qumind.core.llm.embedder import Embedder
 from qumind.core.llm.gateway import ModelGateway
 from qumind.core.llm.startup import warn_unauthenticated_model_roles
 from qumind.core.llm.transport import build_http_client
@@ -89,6 +93,7 @@ def create_app(
     documents: DocumentOperations,
     reads: CollectionReadOperations,
     jobs: JobApiOperations,
+    retrievals: RetrievalApiOperations,
     pipelines: PipelineRegistry,
     rate_limiter: RateLimiter | None = None,
     lifespan: Lifespan[FastAPI] | None = None,
@@ -102,6 +107,7 @@ def create_app(
     app.state.documents = documents
     app.state.reads = reads
     app.state.jobs = jobs
+    app.state.retrievals = retrievals
     app.state.rate_limiter = rate_limiter
     register_exception_handlers(app, settings)
     app.include_router(health.router)
@@ -111,6 +117,7 @@ def create_app(
         document_routes.router,
         file_routes.router,
         topic_routes.router,
+        retrieval_routes.router,
         job_routes.build_router(pipelines),
     ):
         # Rate limit runs after API-key auth: enforce_rate_limit depends on require_client_app.
@@ -156,11 +163,13 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     model_http = build_http_client(resolved.models)
     metering = MeteringService(database, resolved.models, resolved.cost_currency)
     pipelines = PipelineRegistry.from_entry_points()
+    model_gateway = ModelGateway.from_settings(resolved, model_http)
     contexts = PipelineContextFactory(
         db=database,
-        gateway=ModelGateway.from_settings(resolved, model_http),
+        gateway=model_gateway,
         recorders=metering,
         targeted=TargetedRetriever(topics),
+        embedding_model=Embedder.from_settings(model_gateway, resolved).model,
     )
     job_service = JobService(database, pipelines, context_factory=contexts.for_prevalidate)
 
@@ -193,6 +202,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         ),
         reads=CollectionReads(database),
         jobs=JobOperations(database, JobCommands(job_service, queue), metering),
+        retrievals=RetrievalOperations(database, contexts, resolved.retrieval),
         pipelines=pipelines,
         rate_limiter=RateLimiter(RedisWindowCounter(redis), resolved.rate_limit),
         readiness=[

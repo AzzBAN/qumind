@@ -93,6 +93,113 @@
         "title": "Body_attach_file_v1_namespaces__namespace__collections__collection__documents__document__files_post",
         "type": "object"
       },
+      "ChunkResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk_id": {
+            "description": "The chunk ID; valid only while its document's served version is current",
+            "examples": [
+              "9d1f0c52-3c54-4f0e-8f4a-0a8a0e3c1b21"
+            ],
+            "format": "uuid",
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "collection_key": {
+            "description": "Key of the chunk's collection",
+            "examples": [
+              "handbook"
+            ],
+            "title": "Collection Key",
+            "type": "string"
+          },
+          "document_key": {
+            "description": "Key of the chunk's document",
+            "examples": [
+              "doc-1"
+            ],
+            "title": "Document Key",
+            "type": "string"
+          },
+          "heading_trail": {
+            "description": "Headings above the chunk, outermost first",
+            "examples": [
+              [
+                "Safety"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Heading Trail",
+            "type": "array"
+          },
+          "ordinal": {
+            "description": "Position of the chunk in its document",
+            "examples": [
+              3
+            ],
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "path_keys": {
+            "description": "Keys of the document's path, top level first",
+            "examples": [
+              [
+                "part-2",
+                "section-1"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Path Keys",
+            "type": "array"
+          },
+          "text": {
+            "description": "The chunk text; present only when `include_text` is true",
+            "examples": [
+              "Wear gloves when handling samples."
+            ],
+            "title": "Text",
+            "type": "string"
+          },
+          "token_count": {
+            "description": "Tokens of chunk text, as budgeted",
+            "examples": [
+              412
+            ],
+            "title": "Token Count",
+            "type": "integer"
+          },
+          "topic_ids": {
+            "description": "Canonical IDs of the topics linked to this chunk, derived by Qumind",
+            "examples": [
+              [
+                "5b1c0a0e-6d0f-4a9b-9a53-0c7d6a2f3e11"
+              ]
+            ],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Topic Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "chunk_id",
+          "collection_key",
+          "document_key",
+          "ordinal",
+          "heading_trail",
+          "path_keys",
+          "token_count",
+          "topic_ids"
+        ],
+        "title": "ChunkResponse",
+        "type": "object"
+      },
       "CollectionResponse": {
         "additionalProperties": false,
         "description": "A collection as the client sees it. Internal ids are never exposed.",
@@ -552,7 +659,7 @@
           "document_key": {
             "description": "The client-supplied key of the document",
             "examples": [
-              "chapter-3"
+              "guide-3"
             ],
             "title": "Document Key",
             "type": "string"
@@ -619,7 +726,7 @@
           "pipeline": {
             "description": "Name of the pipeline to run",
             "examples": [
-              "assessment"
+              "grounded_generation"
             ],
             "title": "Pipeline",
             "type": "string"
@@ -783,7 +890,7 @@
           "pipeline": {
             "description": "Pipeline that runs the job",
             "examples": [
-              "assessment"
+              "grounded_generation"
             ],
             "title": "Pipeline",
             "type": "string"
@@ -1051,6 +1158,224 @@
         "title": "PathSegment",
         "type": "object"
       },
+      "RetrievalMetadataResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "budget_tokens": {
+            "description": "The token budget that applied",
+            "examples": [
+              6000
+            ],
+            "title": "Budget Tokens",
+            "type": "integer"
+          },
+          "dropped_topic_ids": {
+            "description": "Requested topics `targeted` could not use (unknown, out of scope, orphaned)",
+            "examples": [
+              []
+            ],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Dropped Topic Ids",
+            "type": "array"
+          },
+          "total_tokens": {
+            "description": "Tokens of the returned chunks",
+            "examples": [
+              5800
+            ],
+            "title": "Total Tokens",
+            "type": "integer"
+          },
+          "uncovered_group_keys": {
+            "description": "Top-level path groups `coverage` could not represent",
+            "examples": [
+              []
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Uncovered Group Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dropped_topic_ids",
+          "uncovered_group_keys",
+          "total_tokens",
+          "budget_tokens"
+        ],
+        "title": "RetrievalMetadataResponse",
+        "type": "object"
+      },
+      "RetrievalRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "collection_keys": {
+            "description": "Keys of the collections to read (your own keys). At most `QUMIND_RETRIEVAL__MAX_COLLECTION_KEYS` (default 20); an unknown key fails the whole request",
+            "examples": [
+              [
+                "handbook"
+              ]
+            ],
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Collection Keys",
+            "type": "array"
+          },
+          "include_text": {
+            "default": false,
+            "description": "Return each chunk's `text`. Off by default to keep the response small",
+            "examples": [
+              false
+            ],
+            "title": "Include Text",
+            "type": "boolean"
+          },
+          "max_groups": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Most top-level path groups `coverage` may represent; `coverage` and `auto` only",
+            "examples": [
+              null
+            ],
+            "title": "Max Groups"
+          },
+          "path_prefix": {
+            "description": "Only documents under this path, in every listed collection",
+            "examples": [
+              [
+                "part-2"
+              ]
+            ],
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Path Prefix",
+            "type": "array"
+          },
+          "recent_topic_ids": {
+            "description": "Topics used recently (up to 200); `coverage` and `auto` rotate away from them",
+            "examples": [
+              []
+            ],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Recent Topic Ids",
+            "type": "array"
+          },
+          "strategy": {
+            "default": "auto",
+            "description": "`auto`: every served chunk when the scope fits the budget, otherwise `coverage`. `full_scope`, `coverage` and `targeted` force one strategy; a forced `full_scope` that does not fit fails. The set may grow, so tolerate new values",
+            "enum": [
+              "auto",
+              "full_scope",
+              "coverage",
+              "targeted"
+            ],
+            "examples": [
+              "auto"
+            ],
+            "title": "Strategy",
+            "type": "string"
+          },
+          "token_budget": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Most tokens of chunk text to return. At most `QUMIND_RETRIEVAL__MAX_TOKENS` (default 32000), which is also the default",
+            "examples": [
+              6000
+            ],
+            "title": "Token Budget"
+          },
+          "topic_ids": {
+            "description": "Topics to target: required (1 to 100) for `targeted`, not allowed otherwise. Unknown, out-of-scope and orphaned IDs are dropped and listed in `metadata.dropped_topic_ids`",
+            "examples": [
+              [
+                "5b1c0a0e-6d0f-4a9b-9a53-0c7d6a2f3e11"
+              ]
+            ],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Topic Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "collection_keys"
+        ],
+        "title": "RetrievalRequest",
+        "type": "object"
+      },
+      "RetrievalResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "chunks": {
+            "description": "Chunks in reading order",
+            "items": {
+              "$ref": "#/components/schemas/ChunkResponse"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "embedding_model": {
+            "description": "The active embedding model; only chunks embedded with it are returned",
+            "examples": [
+              "embedder-v1"
+            ],
+            "title": "Embedding Model",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/RetrievalMetadataResponse",
+            "description": "What was dropped or left uncovered, and the token totals"
+          },
+          "strategy_used": {
+            "$ref": "#/components/schemas/StrategyName",
+            "description": "The strategy that ran (`auto` resolves to `full_scope` or `coverage`)",
+            "examples": [
+              "full_scope"
+            ]
+          }
+        },
+        "required": [
+          "strategy_used",
+          "embedding_model",
+          "chunks",
+          "metadata"
+        ],
+        "title": "RetrievalResponse",
+        "type": "object"
+      },
       "RoleUsageReport": {
         "additionalProperties": false,
         "properties": {
@@ -1146,6 +1471,14 @@
         ],
         "title": "RoleUsageReport",
         "type": "object"
+      },
+      "StrategyName": {
+        "enum": [
+          "full_scope",
+          "coverage",
+          "targeted"
+        ],
+        "type": "string"
       },
       "TopicListResponse": {
         "additionalProperties": false,
@@ -1363,7 +1696,7 @@
                 }
               }
             },
-            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
+            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters. Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -1476,7 +1809,7 @@
                 }
               }
             },
-            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
+            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters. Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -1621,7 +1954,7 @@
                 }
               }
             },
-            "description": "`validation_error`: a key or body field is missing, malformed, or not allowed"
+            "description": "`validation_error`: a key or body field is missing, malformed, or not allowed. Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -1788,7 +2121,7 @@
                 }
               }
             },
-            "description": "`validation_error`: a key or body field is missing, malformed, or not allowed"
+            "description": "`validation_error`: a key or body field is missing, malformed, or not allowed. Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -1950,7 +2283,7 @@
                 }
               }
             },
-            "description": "`validation_error`: a key or body field is missing, malformed, or not allowed (for example `null` for `content`, `path`, or `metadata`, or an unknown `content_type`)"
+            "description": "`validation_error`: a key or body field is missing, malformed, or not allowed (for example `null` for `content`, `path`, or `metadata`, or an unknown `content_type`). Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -2127,7 +2460,7 @@
                 }
               }
             },
-            "description": "`validation_error`: a key or body field is missing, malformed, or not allowed (for example `null` for `content`, `path`, or `metadata`, or an unknown `content_type`)"
+            "description": "`validation_error`: a key or body field is missing, malformed, or not allowed (for example `null` for `content`, `path`, or `metadata`, or an unknown `content_type`). Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -2316,7 +2649,7 @@
                 }
               }
             },
-            "description": "`validation_error` (the `file` field is missing) or `empty_file` (the file has no bytes)"
+            "description": "`validation_error` (the `file` field is missing) or `empty_file` (the file has no bytes). Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -2495,7 +2828,7 @@
                 }
               }
             },
-            "description": "`validation_error` (the `url` field is missing, over 2048 characters, or an unknown field was sent) or `invalid_fetch_url` (the URL can never be fetched: not HTTPS, has credentials, names a local or private address, or uses a port that is not allowed)"
+            "description": "`validation_error` (the `url` field is missing, over 2048 characters, or an unknown field was sent) or `invalid_fetch_url` (the URL can never be fetched: not HTTPS, has credentials, names a local or private address, or uses a port that is not allowed). Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -2647,7 +2980,7 @@
                 }
               }
             },
-            "description": "`validation_error`: a key in the path is malformed"
+            "description": "`validation_error`: a key in the path is malformed. Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -2836,7 +3169,7 @@
                 }
               }
             },
-            "description": "`validation_error` (`limit` outside 1 to 100, or a key is malformed) or `invalid_cursor` (the cursor was not issued by this API)"
+            "description": "`validation_error` (`limit` outside 1 to 100, or a key is malformed) or `invalid_cursor` (the cursor was not issued by this API). Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -2952,7 +3285,7 @@
                 }
               }
             },
-            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
+            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters. Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -3107,7 +3440,7 @@
                 }
               }
             },
-            "description": "`invalid_job_input` (the pipeline's `input` breaks its schema or a value limit) or `validation_error` (the envelope or the path is malformed)"
+            "description": "`invalid_job_input` (the pipeline's `input` breaks its schema or a value limit) or `validation_error` (the envelope or the path is malformed). Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`. Every `invalid_job_input` carries `data.reason`: `input_schema_invalid` (the `input` breaks the pipeline's schema; `data.errors` is relative to `input`), `collection_keys_empty`, `collection_keys_not_found`, or a reason of the pipeline. An envelope or path that breaks its schema is a `validation_error` with `data.reason = input_schema_invalid`. The reason set may grow, so tolerate new values."
           },
           "429": {
             "content": {
@@ -3242,7 +3575,7 @@
                 }
               }
             },
-            "description": "`validation_error`: a key or the job ID in the path is malformed"
+            "description": "`validation_error`: a key or the job ID in the path is malformed. Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {
@@ -3282,6 +3615,151 @@
         "summary": "Get a job",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/v1/namespaces/{namespace}/retrievals": {
+      "post": {
+        "description": "Selects chunks from one or more collections with a retrieval strategy and returns them with their collection, document, path, canonical topic IDs and, on request, their text. Synchronous and read-only: it makes no model call, has no side effects and takes no `idempotency_key`; `POST` is used only because of the body. Nothing is ever truncated: the result fits `token_budget` or the request fails.\n\n**Strategies.** `auto` returns every served chunk when the scope fits the budget and otherwise spreads the budget over every top-level path group (`coverage`). A forced `full_scope` that does not fit fails with `scope_too_large`. `targeted` needs `topic_ids`; unknown, out-of-scope and orphaned ones are dropped and reported in `metadata.dropped_topic_ids`, and if none is usable the request fails with `no_usable_topics`. Free-text similarity search is not available yet.\n\n**Chunk IDs** stay valid only while their document's served version is current; after a re-index or delete they are gone.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). Frozen namespaces can be read. Only the listed collections are read, and only chunks embedded with the active model.\n\n**Side effects.** None.\n\n**Errors.** `404 namespace_not_found`, `409 content_not_ready`, `422 validation_error` (see `data.reason`).",
+        "operationId": "retrieve_chunks_v1_namespaces__namespace__retrievals_post",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetrievalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetrievalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`malformed_request`: the request body is not parseable JSON"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_not_found` (no such namespace for this client app, including other client apps' namespaces and namespaces being deleted)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`content_not_ready`: no document in the named collections is indexed yet. This is checked before the topics, so it wins over `no_usable_topics`"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_error`. `data.reason` is one of `collection_keys_not_found` (`data.collection_keys` lists them), `scope_too_large` (a forced `full_scope` does not fit; `data.total_tokens` and `data.budget_tokens`), `no_usable_topics`, `token_budget_too_large`, `too_many_collection_keys`, `topic_ids_required`, `field_not_allowed` (`data.fields`), `input_schema_invalid` (a malformed field; `data.errors` lists them). Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Retrieve chunks",
+        "tags": [
+          "retrieval"
         ]
       }
     },
@@ -3357,7 +3835,7 @@
                 }
               }
             },
-            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
+            "description": "`validation_error`: the namespace key is empty, too long, or has disallowed characters. Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
           },
           "429": {
             "content": {

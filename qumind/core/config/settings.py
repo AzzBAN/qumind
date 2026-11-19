@@ -15,6 +15,7 @@ from qumind.core.config.operations import (
     PurgeSettings,
     RateLimitSettings,
     RedisClientSettings,
+    RetrievalSettings,
     SweepSettings,
     TopicSettings,
 )
@@ -118,6 +119,7 @@ class Settings(BaseSettings):
     purge: PurgeSettings = Field(default_factory=PurgeSettings)
     rate_limit: RateLimitSettings = Field(default_factory=RateLimitSettings)
     redis: RedisClientSettings = Field(default_factory=RedisClientSettings)
+    retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
 
     max_document_bytes: int = Field(default=DEFAULT_MAX_DOCUMENT_BYTES, ge=1)
     max_file_bytes: int = Field(
