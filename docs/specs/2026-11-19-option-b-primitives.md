@@ -200,6 +200,7 @@ The schema is passed to constrained decoding (`response_format`) and rendered in
 - Forbidden: `$ref`, `$defs`, `$schema` with a remote URL, `pattern`, `patternProperties`, `format`, `anyOf`, `oneOf`, `allOf`, `not`, `if`/`then`/`else`, `additionalProperties` other than `false`, and any unknown keyword. (`pattern` is a regex-DoS risk; combinators are unevenly supported by guided decoding on vLLM and Ollama.)
 - Qumind sets `additionalProperties: false` on every object itself.
 - Limits: serialized size ≤ 16 KB, depth ≤ 5, nodes ≤ 200, property names match `^[A-Za-z][A-Za-z0-9_]{0,63}$`.
+- *Amended 2026-11-19 (spec D41, plan O45):* the numeric limits above (and the `enum`, `maxLength`, `maxItems`, `description`, and `title` caps) are defaults of configurable `QUMIND_GROUNDED_GENERATION_MAX_SCHEMA_*` settings; a deployment that changes them documents this to its clients. The keyword lists and the property-name rule stay fixed.
 - The reserved envelope keys (`data`, `cited_source_ids`) are Qumind's; the client schema sits **inside** `data`, so a client schema cannot collide with or remove the citation requirement.
 - `description` and `title` strings are prompt text. They are length-capped, stripped of control characters, run through the tag neutralizer, and counted against the instruction budget.
 - Validation happens at submission (`prevalidate`, `422 invalid_job_input`, `reason: schema_not_allowed`, with the JSON path of the first violation, never the schema text) and again at run time.
