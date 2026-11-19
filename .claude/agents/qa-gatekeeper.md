@@ -27,10 +27,10 @@ Plus, when routes or webhooks changed: regenerate and diff `docs/openapi/v1.json
 - [ ] New repos have cross-namespace isolation tests
 - [ ] Idempotency tests (content_hash, idempotency_key) where relevant
 - [ ] Retrieval tests respect the collection allow-list
-- [ ] Each quality gate has keep and drop fixtures
+- [ ] Each built-in check (schema, citation, grounding verification) has keep and drop fixtures
 - [ ] Unit tests use `tests/fakes/`, not real model servers
 - [ ] No secrets, real client data, or model weights added
-- [ ] No product vocabulary in `qumind/core/`: `grep -rniE "tenant|student|teacher|lesson|syllabus|exam|quanziz" qumind/core` returns nothing
+- [ ] No product vocabulary anywhere in `qumind/` (spec D33): `grep -rniwE "tenants?|students?|teachers?|lessons?|syllabus|exams?|quanziz|quiz(zes)?|learners?|answer[ _]keys?|difficulty" qumind --include="*.py" --include="*.j2" --include="*.md"` returns nothing
 
 ## Report format
 PASS or FAIL per gate item, with the relevant output lines. List every failure with file:line and a suggested fix. You may write missing tests, but never weaken an existing test to make it pass.

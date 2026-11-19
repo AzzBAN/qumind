@@ -26,7 +26,7 @@ Write the failing test first, make it pass, then refactor. Bug fixes start with 
 - Cross-namespace isolation per repo (read, update, delete).
 - Idempotency: same `content_hash` on an indexed document → no re-embed; a `failed` document is re-queued (`reindex_queued`); same `idempotency_key` → same job.
 - Retrieval: `coverage` includes every top-level group; `targeted` returns only chunks linked or near the given topics; all strategies respect the allow-list.
-- Gates: each gate drops a known-bad fixture and keeps a known-good one.
+- Checks: schema, citation, and grounding verification each drop a known-bad fixture and keep a known-good one; a chunk ID from another namespace, outside the allow-list, or stale is rejected identically to a missing one.
 - Purge deletes rows and files.
 - Migrations: upgrade → downgrade → upgrade on an empty DB.
 

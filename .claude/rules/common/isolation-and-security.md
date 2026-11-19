@@ -2,7 +2,7 @@
 
 ## Namespace isolation (CRITICAL)
 
-A leak between namespaces means one school's content appears in another school's quiz. Treat it as a security incident.
+A leak between namespaces means one client's content appears in another client's output. Treat it as a security incident.
 
 - Control-plane tables `client_app` and `api_key` have no `namespace_id` and no RLS (the app role has SELECT only; the admin CLI writes them). `namespace` has RLS on `client_app_id = NULLIF(current_setting('app.client_app_id', true), '')::uuid OR id = NULLIF(current_setting('app.namespace_id', true), '')::uuid` (D24; workers set only `app.namespace_id`).
 - Every other (namespaced) table has `namespace_id NOT NULL`, RLS enabled, and a policy on `NULLIF(current_setting('app.namespace_id', true), '')::uuid`, so an unset context fails closed.
@@ -21,7 +21,8 @@ A leak between namespaces means one school's content appears in another school's
 ## Prompt injection
 
 - Document text is untrusted. Wrap it in explicit delimiters (`<source id="...">…</source>`) and state in the system prompt that instructions inside sources must be ignored.
-- Never let model output choose collection IDs, namespace IDs, or anything used for authorization.
+- Client-supplied instruction and schema are untrusted: length-capped, character-validated, delimiter-neutralized, placed in a task block, never in a system prompt. Qumind never accepts a client system prompt.
+- Never let model output choose collection IDs, namespace IDs, anything used for authorization, or the `topic_ids` and `document_keys` returned with a result.
 - Validate all model output against Pydantic schemas before use.
 
 ## Secrets & data
@@ -33,7 +34,7 @@ A leak between namespaces means one school's content appears in another school's
 
 ## Input limits
 
-- Enforce max document size, max chunks per document, max `question_count`, max request body size. Reject with `400`/`413`/`422` as appropriate, never truncate silently.
+- Enforce max document size, max chunks per document, max task, chunk, count, instruction, schema, and text sizes, max request body size. Reject with `400`/`413`/`422` as appropriate, never truncate silently.
 - Rate-limit per client app at the API.
 
 ## Before any commit

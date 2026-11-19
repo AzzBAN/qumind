@@ -7,7 +7,7 @@
 ```
 
 Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `perf`, `ci`.
-Scopes: `core`, `ingestion`, `retrieval`, `topics`, `llm`, `jobs`, `api`, `worker`, `assessment`, `evals`, `db`, `ci`.
+Scopes: `core`, `ingestion`, `retrieval`, `topics`, `llm`, `jobs`, `api`, `worker`, `grounding`, `similarity`, `evals`, `db`, `ci`.
 
 - Commit only when the user asks.
 - One logical change per commit; never mix migrations with unrelated code.
