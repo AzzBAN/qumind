@@ -97,7 +97,7 @@ qumind/
 ├── docs/
 │   ├── specs/                     # design specs
 │   └── plans/                     # implementation plans
-└── .claude/  .agent/              # assistant config, rules, agents
+└── .claude/  .agents/             # assistant config, rules, hooks, agents
 ```
 
 This tree is the **target** shape, not a scaffold. Create a module or file when the plan task that needs it lands; never add empty directories or placeholder files. Split a module when a file passes ~400 lines or a second responsibility appears.
