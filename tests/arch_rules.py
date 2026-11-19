@@ -26,6 +26,7 @@ CORE_LAYERS: tuple[frozenset[str], ...] = (
     frozenset({"topics"}),
     frozenset({"ingestion"}),
     frozenset({"retrieval"}),
+    frozenset({"grounding", "similarity"}),
     frozenset({"jobs"}),
     frozenset({"runtime"}),  # composition root shared by worker and cli; may import any area
 )

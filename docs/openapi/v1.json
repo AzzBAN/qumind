@@ -700,9 +700,105 @@
         "title": "FetchFileRequest",
         "type": "object"
       },
-      "GenericJobRequest": {
+      "GroundingCheckInput": {
         "additionalProperties": false,
-        "description": "The body when no pipeline is installed (every submission is then `unknown_pipeline`).",
+        "examples": [
+          {
+            "collection_keys": [
+              "handbook"
+            ],
+            "items": [
+              {
+                "chunk_ids": [
+                  "0f8e4a52-3c1d-4b8e-9a63-2d7c5e1f9b40"
+                ],
+                "claim": "Water boils at 100 degrees Celsius at sea level.",
+                "item_key": "i1"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "collection_keys": {
+            "description": "Keys of the collections the chunks must belong to (the allow-list). At most `QUMIND_GROUNDING_CHECK_MAX_COLLECTION_KEYS` (default 20); an unknown key fails the whole input",
+            "examples": [
+              [
+                "handbook"
+              ]
+            ],
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Collection Keys",
+            "type": "array"
+          },
+          "items": {
+            "description": "Claims to check, each against its own chunks only. At most `QUMIND_GROUNDING_CHECK_MAX_ITEMS` (default 50)",
+            "items": {
+              "$ref": "#/components/schemas/GroundingCheckItem"
+            },
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "collection_keys",
+          "items"
+        ],
+        "title": "GroundingCheckInput",
+        "type": "object"
+      },
+      "GroundingCheckItem": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk_ids": {
+            "description": "The only chunks the verifier reads for this item (duplicates count once). At most `QUMIND_GROUNDING_CHECK_MAX_CHUNKS_PER_ITEM` (default 20). Each must be a currently served chunk of a listed collection, otherwise `chunk_not_found`",
+            "examples": [
+              [
+                "0f8e4a52-3c1d-4b8e-9a63-2d7c5e1f9b40"
+              ]
+            ],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Chunk Ids",
+            "type": "array"
+          },
+          "claim": {
+            "description": "The statement to check, as untrusted text. At most `QUMIND_GROUNDING_CHECK_MAX_CLAIM_CHARS` characters (default 2000); control characters other than newline and tab are refused",
+            "examples": [
+              "Water boils at 100 degrees Celsius at sea level."
+            ],
+            "minLength": 1,
+            "title": "Claim",
+            "type": "string"
+          },
+          "item_key": {
+            "description": "Your label for the item, unique in the job and echoed in the output",
+            "examples": [
+              "i1"
+            ],
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Item Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_key",
+          "claim",
+          "chunk_ids"
+        ],
+        "title": "GroundingCheckItem",
+        "type": "object"
+      },
+      "GroundingCheckJobRequest": {
+        "additionalProperties": false,
         "properties": {
           "idempotency_key": {
             "description": "Your own unique key for this request, unique across all your namespaces. Repeating the same request with the same key returns the original job instead of a new one",
@@ -715,18 +811,14 @@
             "type": "string"
           },
           "input": {
-            "additionalProperties": true,
-            "description": "Pipeline input",
-            "examples": [
-              {}
-            ],
-            "title": "Input",
-            "type": "object"
+            "$ref": "#/components/schemas/GroundingCheckInput",
+            "description": "Input of the `grounding_check` pipeline"
           },
           "pipeline": {
-            "description": "Name of the pipeline to run",
+            "const": "grounding_check",
+            "description": "Run the `grounding_check` pipeline",
             "examples": [
-              "grounded_generation"
+              "grounding_check"
             ],
             "title": "Pipeline",
             "type": "string"
@@ -737,7 +829,7 @@
           "idempotency_key",
           "input"
         ],
-        "title": "GenericJobRequest",
+        "title": "GroundingCheckJobRequest",
         "type": "object"
       },
       "JobAcceptedResponse": {
@@ -3330,7 +3422,7 @@
     },
     "/v1/namespaces/{namespace}/jobs": {
       "post": {
-        "description": "Queues one run of a pipeline and returns its `job_id` at once; the work happens asynchronously. Poll `GET .../jobs/{job_id}`, or wait for the signed webhook when the client app has a webhook URL. The body is `{pipeline, idempotency_key, input}`; `input` follows the schema of the chosen pipeline. Installed pipelines: none installed.\n\n**Idempotency.** `idempotency_key` is unique across all of the client app's namespaces. Repeating the identical request (same namespace, pipeline, and input) returns the original job with `200` and queues nothing. The same key with a different request, or in another namespace, is `409 idempotency_key_conflict`.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). A frozen namespace rejects new jobs.\n\n**Side effects.** Stores a `queued` job and enqueues it. Readiness of the content is checked when the job runs, not here (`content_not_ready` then fails the job).\n\n**Errors.** `404 namespace_not_found` or `unknown_pipeline`, `409 namespace_frozen`, `idempotency_key_conflict` or `namespace_purging`, `422 invalid_job_input` or `validation_error`.",
+        "description": "Queues one run of a pipeline and returns its `job_id` at once; the work happens asynchronously. Poll `GET .../jobs/{job_id}`, or wait for the signed webhook when the client app has a webhook URL. The body is `{pipeline, idempotency_key, input}`; `input` follows the schema of the chosen pipeline. Installed pipelines: `grounding_check`.\n\n**Idempotency.** `idempotency_key` is unique across all of the client app's namespaces. Repeating the identical request (same namespace, pipeline, and input) returns the original job with `200` and queues nothing. The same key with a different request, or in another namespace, is `409 idempotency_key_conflict`.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). A frozen namespace rejects new jobs.\n\n**Side effects.** Stores a `queued` job and enqueues it. Readiness of the content is checked when the job runs, not here (`content_not_ready` then fails the job).\n\n**Errors.** `404 namespace_not_found` or `unknown_pipeline`, `409 namespace_frozen`, `idempotency_key_conflict` or `namespace_purging`, `422 invalid_job_input` or `validation_error`.",
         "operationId": "submit_job_v1_namespaces__namespace__jobs_post",
         "parameters": [
           {
@@ -3355,7 +3447,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GenericJobRequest"
+                "$ref": "#/components/schemas/GroundingCheckJobRequest"
               }
             }
           },

@@ -1,0 +1,7 @@
+# Prompt bundle of core/grounding (plan B26). Job output records "<bundle>.v<version>" as
+# prompt_version (O34). Changing a listed file version means bumping the bundle version and
+# running the eval smoke suite.
+bundle: grounding_check
+version: 1
+prompts:
+  verify_claim: 1
