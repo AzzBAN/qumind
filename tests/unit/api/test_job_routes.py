@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from qumind.core.jobs.errors import CollectionKeysEmpty, CollectionKeysNotFound
 from qumind.core.jobs.pipeline import PipelineContext, PipelineRegistration
 from qumind.core.jobs.registry import PipelineRegistry
+from qumind.pipelines.grounded_generation.pipeline import REGISTRATION as GENERATION
+from qumind.pipelines.grounded_generation.schemas import GroundedGenerationInput
 from tests.fakes.echo_pipeline import ECHO_PIPELINE
 from tests.unit.api.conftest import VALID_KEY, ClientFactory, FakeJobs
 
@@ -377,3 +379,41 @@ async def test_collection_keys_empty_maps_to_422_invalid_job_input(
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_job_input"
     assert response.json()["data"] == {"reason": "collection_keys_empty", "collection_keys": []}
+
+
+async def test_job_route_stores_schema_under_its_public_name(make_client: ClientFactory) -> None:
+    # Arrange: grounded_generation is not in the entry points yet, so register it explicitly.
+    registry = PipelineRegistry()
+    registry.register(GENERATION)
+    client = make_client(registry=registry)
+    schema = {"type": "object", "properties": {"statement": {"type": "string"}}}
+    body = {
+        "pipeline": "grounded_generation",
+        "idempotency_key": "gen-1",
+        "input": {
+            "collection_keys": ["handbook"],
+            "schema": schema,
+            "tasks": [
+                {
+                    "task_key": "t1",
+                    "instruction": "Write one.",
+                    "chunk_ids": [COLLECTION],
+                    "count": 1,
+                }
+            ],
+        },
+    }
+
+    # Act
+    first = await client.post(URL, json=body, headers=HEADERS)
+    second = await client.post(URL, json=body, headers=HEADERS)
+
+    # Assert: the route's dump of the parent request keeps the nested alias ...
+    assert (first.status_code, second.status_code) == (202, 200)
+    assert second.json()["job_id"] == first.json()["job_id"]
+    [(stored, _)] = _jobs(make_client).jobs.values()
+    assert stored.input["schema"] == schema
+    assert "output_schema" not in stored.input
+    # ... and so does the job service's normalized copy, which is what the database holds.
+    normalized = GroundedGenerationInput.model_validate(stored.input).model_dump(mode="json")
+    assert normalized == stored.input
