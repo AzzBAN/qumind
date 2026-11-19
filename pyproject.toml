@@ -36,6 +36,10 @@ qumind-api = "qumind.api.serve:main"
 qumind-cli = "qumind.cli.main:main"
 qumind-worker = "qumind.worker.main:main"
 
+# Built-in pipelines (plan B11): each name must equal its registration's ``name``.
+[project.entry-points."qumind.pipelines"]
+grounding_check = "qumind.pipelines.grounding_check.pipeline:REGISTRATION"
+
 [dependency-groups]
 dev = [
     "mypy>=2.4.1,<3",

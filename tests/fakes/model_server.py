@@ -45,6 +45,7 @@ from tests.fakes.responders import (
     parse_source_blocks,
 )
 from tests.fakes.topic_extractor import TopicExtractorResponder
+from tests.fakes.verifier import VerifierResponder
 
 DEFAULT_BASE_URL = "http://fake-model-server/v1"
 DEFAULT_HOST = "127.0.0.1"
@@ -245,14 +246,18 @@ class FakeModelServer:
         embedding_dimensions: int = DEFAULT_EMBEDDING_DIMENSIONS,
         latency_s: float = 0.0,
         topic_responder: Responder | None = None,
+        verifier_responder: Responder | None = None,
     ) -> Self:
-        """``topic_responder`` answers the ``topic_extractor`` model (default: schema-driven)."""
+        """``topic_responder`` and ``verifier_responder`` answer the ``topic_extractor`` and
+        ``verifier`` models (default: schema-driven; ``VerifierResponder`` judges claims)."""
         chat_roles = (ModelRole.GENERATOR, ModelRole.VERIFIER, ModelRole.TOPIC_EXTRACTOR)
         chat_models: dict[str, Responder] = {
             DEFAULT_ROLE_MODELS[r]: SchemaResponder() for r in chat_roles
         }
         if topic_responder is not None:
             chat_models[DEFAULT_ROLE_MODELS[ModelRole.TOPIC_EXTRACTOR]] = topic_responder
+        if verifier_responder is not None:
+            chat_models[DEFAULT_ROLE_MODELS[ModelRole.VERIFIER]] = verifier_responder
         return cls(
             chat_models=chat_models,
             embedding_models={
@@ -484,7 +489,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--embedding-dimensions", type=int, default=DEFAULT_EMBEDDING_DIMENSIONS)
     args = parser.parse_args(argv)
     server = FakeModelServer.with_default_models(
-        embedding_dimensions=args.embedding_dimensions, topic_responder=TopicExtractorResponder()
+        embedding_dimensions=args.embedding_dimensions,
+        topic_responder=TopicExtractorResponder(),
+        verifier_responder=VerifierResponder(),
     )
     uvicorn.run(server.app, host=args.host, port=args.port)
 

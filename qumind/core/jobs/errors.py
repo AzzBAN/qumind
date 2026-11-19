@@ -1,5 +1,6 @@
 """Job domain errors. HTTP mapping lives in ``api/errors.py`` only."""
 
+import uuid
 from collections.abc import Sequence
 from typing import Final
 
@@ -14,6 +15,7 @@ from qumind.core.errors import (
 
 COLLECTION_KEYS_NOT_FOUND_REASON: Final = "collection_keys_not_found"
 COLLECTION_KEYS_EMPTY_REASON: Final = "collection_keys_empty"
+CHUNK_NOT_FOUND_REASON: Final = "chunk_not_found"
 
 
 class JobCancelled(ConflictError):  # noqa: N818  # name fixed by plan P1-39
@@ -109,12 +111,56 @@ class CollectionKeysNotFound(InvalidInputError):  # noqa: N818  # mirrors Namesp
     default_message = "The job input names collections that do not exist"
 
     def __init__(self, keys: Sequence[str]) -> None:
+        self.keys: tuple[str, ...] = tuple(dict.fromkeys(keys))
         super().__init__(
             data={
                 "reason": COLLECTION_KEYS_NOT_FOUND_REASON,
-                "collection_keys": list(dict.fromkeys(keys)),
+                "collection_keys": list(self.keys),
             }
         )
+
+
+class ChunksNotFound(InvalidInputError):  # noqa: N818  # mirrors NamespaceNotFound naming
+    """At submission, chunk IDs the job's scope does not serve (422, spec §6.8, D35).
+
+    Unknown, in another namespace, outside the allow-list, stale, or embedded with another
+    model: all look the same, and ``data.chunk_ids`` lists only IDs the client itself sent.
+    """
+
+    code = "invalid_job_input"
+    default_message = "The job input names chunks that were not found"
+
+    def __init__(self, chunk_ids: Sequence[uuid.UUID]) -> None:
+        super().__init__(
+            data={
+                "reason": CHUNK_NOT_FOUND_REASON,
+                "chunk_ids": [str(i) for i in dict.fromkeys(chunk_ids)],
+            }
+        )
+
+
+class ChunksUnavailable(ConflictError):  # noqa: N818  # name fixed by the spec
+    """At run time, chunks accepted at submission are no longer served (spec §6.8).
+
+    A re-index or delete made them stale (``data.chunk_ids``), or a listed collection is gone
+    (``data.collection_keys``). Only IDs and keys the client sent are carried.
+    """
+
+    code = "chunks_unavailable"
+    default_message = "Some chunks are no longer available"
+
+    def __init__(
+        self,
+        *,
+        chunk_ids: Sequence[uuid.UUID] = (),
+        collection_keys: Sequence[str] = (),
+    ) -> None:
+        data: dict[str, object] = {}
+        if chunk_ids:
+            data["chunk_ids"] = [str(i) for i in dict.fromkeys(chunk_ids)]
+        if collection_keys:
+            data["collection_keys"] = list(dict.fromkeys(collection_keys))
+        super().__init__(data=data)
 
 
 class InvalidRetrievalRequest(InvalidRequestError):  # noqa: N818  # mirrors InvalidJobInput naming
