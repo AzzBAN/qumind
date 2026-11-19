@@ -126,7 +126,11 @@ def build_runtime(
     retry_delays = RetryDelays(base_s=settings.task_retry_base_s, max_s=settings.task_retry_max_s)
     pipelines = registry or PipelineRegistry.from_entry_points()
     contexts = PipelineContextFactory(
-        db=database, gateway=gateway, recorders=metering, targeted=TargetedRetriever(topics)
+        db=database,
+        gateway=gateway,
+        recorders=metering,
+        targeted=TargetedRetriever(topics),
+        embedding_model=embedder.model,
     )
     jobs = JobService(
         database,

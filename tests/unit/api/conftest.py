@@ -10,7 +10,7 @@ import pytest
 from pydantic import SecretStr
 
 from qumind.api.app import create_app
-from qumind.api.deps import ReadinessCheck
+from qumind.api.deps import ReadinessCheck, RetrievalApiOperations
 from qumind.core.auth.errors import InvalidApiKey
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.config import Env, Settings
@@ -25,11 +25,13 @@ from qumind.core.documents.schemas import (
     IndexFollowUp,
 )
 from qumind.core.documents.status_repo import FailedDocument
+from qumind.core.errors import QumindError
 from qumind.core.ingestion.reads import CollectionStatusRead
 from qumind.core.jobs.errors import IdempotencyKeyConflict, JobNotFound, UnknownPipeline
 from qumind.core.jobs.models import JobStatus
 from qumind.core.jobs.operations import JobDetail
 from qumind.core.jobs.registry import PipelineRegistry
+from qumind.core.jobs.retrievals import RetrievalQuery, RetrievalResult
 from qumind.core.jobs.schemas import JobRead, SubmitResult
 from qumind.core.metering.schemas import AttemptUsageSummary, JobUsageSummary, RoleUsageSummary
 from qumind.core.tenancy.errors import NamespaceFrozen, NamespaceNotFound
@@ -290,6 +292,7 @@ class FakeJobs:
         self.frozen: set[str] = set()
         self.stored_errors: dict[uuid.UUID, dict[str, Any]] = {}
         self.unknown_pipelines: set[str] = set()
+        self.submit_error: QumindError | None = None
         self.missing_namespaces: set[str] = set()
         self.known: dict[uuid.UUID, tuple[str, JobRead]] = {}
 
@@ -322,6 +325,8 @@ class FakeJobs:
             raise NamespaceFrozen
         if pipeline in self.unknown_pipelines:
             raise UnknownPipeline
+        if self.submit_error is not None:
+            raise self.submit_error
         existing = self.jobs.get((namespace_key, idempotency_key))
         if existing is not None:
             job, body = existing
@@ -373,6 +378,22 @@ class FakeJobs:
         return JobDetail(job=job, usage=usage)
 
 
+class FakeRetrievals:
+    """Records queries; returns an empty result unless ``error`` is set."""
+
+    def __init__(self) -> None:
+        self.calls: list[RetrievalQuery] = []
+        self.error: Exception | None = None
+
+    async def retrieve(
+        self, client_app_id: uuid.UUID, namespace_key: str, query: RetrievalQuery
+    ) -> RetrievalResult:
+        self.calls.append(query)
+        if self.error is not None:
+            raise self.error
+        return RetrievalResult("full_scope", "m", (), (), (), 0, 100)
+
+
 type ClientFactory = Callable[..., httpx.AsyncClient]
 
 
@@ -387,6 +408,7 @@ async def make_client() -> AsyncIterator[ClientFactory]:
         checks: Sequence[ReadinessCheck] = (),
         raise_app_exceptions: bool = False,
         registry: PipelineRegistry | None = None,
+        retrievals: RetrievalApiOperations | None = None,
     ) -> httpx.AsyncClient:
         if registry is None:
             registry = PipelineRegistry()
@@ -399,6 +421,7 @@ async def make_client() -> AsyncIterator[ClientFactory]:
             documents=FakeDocuments(),
             reads=FakeReads(),
             jobs=FakeJobs(),
+            retrievals=retrievals or FakeRetrievals(),
             pipelines=registry,
         )
         factory.app = app  # type: ignore[attr-defined]  # test convenience

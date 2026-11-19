@@ -63,6 +63,12 @@ an HTTPS tunnel with a public hostname (for example cloudflared or ngrok) and re
 `QUMIND_ADMIN_DATABASE_URL` (owner) goes only to `migrate`, `worker` and `admin`. The `api` service gets
 `QUMIND_DATABASE_URL` (app role) only. CI asserts this on the rendered compose config.
 
+## Required model config
+
+The `embedder` role (`QUMIND_MODELS__EMBEDDER__BASE_URL` and `QUMIND_MODELS__EMBEDDER__MODEL`) must be
+configured for both `api` and `worker`. The API reads the embedding model name at startup, so it refuses
+to start without it, not only the worker.
+
 ## Upgrading the base images
 
 Bases are pinned by digest in `Dockerfile` (`PYTHON_IMAGE`, `UV_IMAGE`); Dependabot proposes bumps.

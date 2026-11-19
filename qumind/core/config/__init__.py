@@ -188,10 +188,19 @@ from qumind.core.config.operations import (
     RedisClientSettings as RedisClientSettings,
 )
 from qumind.core.config.operations import (
+    RetrievalSettings as RetrievalSettings,
+)
+from qumind.core.config.operations import (
     SweepSettings as SweepSettings,
 )
 from qumind.core.config.operations import (
     TopicSettings as TopicSettings,
+)
+from qumind.core.config.pipeline import (
+    ENV_NAMESPACE as ENV_NAMESPACE,
+)
+from qumind.core.config.pipeline import (
+    PipelineSettings as PipelineSettings,
 )
 from qumind.core.config.settings import (
     DEFAULT_API_HOST as DEFAULT_API_HOST,

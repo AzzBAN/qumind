@@ -22,6 +22,7 @@ class EchoInput(BaseModel):
     collection_ids: tuple[uuid.UUID, ...] = Field(min_length=1)
     embedding_model: str = Field(min_length=1)
     max_tokens: int = Field(default=DEFAULT_ECHO_BUDGET_TOKENS, ge=1)
+    collection_keys: tuple[str, ...] = ()
 
 
 class EchoOutput(BaseModel):
@@ -47,6 +48,16 @@ async def run_echo(ctx: PipelineContext, job_input: EchoInput) -> EchoOutput:
     )
 
 
+async def prevalidate_echo(ctx: PipelineContext, job_input: EchoInput) -> None:
+    """Resolve any named collection keys, so an unknown key is a 422 at submission (B28)."""
+    if job_input.collection_keys:
+        await ctx.collections.ids_for_keys(job_input.collection_keys)
+
+
 ECHO_PIPELINE = PipelineRegistration(
-    name="echo", input_schema=EchoInput, output_schema=EchoOutput, run=run_echo
+    name="echo",
+    input_schema=EchoInput,
+    output_schema=EchoOutput,
+    run=run_echo,
+    prevalidate=prevalidate_echo,
 )

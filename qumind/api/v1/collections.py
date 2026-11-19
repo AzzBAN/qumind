@@ -16,6 +16,7 @@ from qumind.api.v1.responses import (
     TOO_LARGE,
     UNAUTHORIZED,
     error,
+    invalid,
 )
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.documents.schemas import CollectionRead, CollectionUpsert
@@ -27,7 +28,7 @@ _NOT_FOUND = error(
     "namespaces and namespaces being deleted) or `collection_not_found`"
 )
 _PURGING = error("`namespace_purging`: the namespace is being deleted; retry later")
-_INVALID = error("`validation_error`: a key or body field is missing, malformed, or not allowed")
+_INVALID = invalid("`validation_error`: a key or body field is missing, malformed, or not allowed")
 
 
 class CollectionResponse(BaseModel):

@@ -327,9 +327,7 @@ async def test_request_uses_the_topic_extractor_role_model(
 def test_prompt_has_no_product_vocabulary() -> None:
     prompts = REAL_ROOT / "core" / "topics" / "prompts"
 
-    violations = [
-        v for v in arch_rules.check_core_vocabulary(REAL_ROOT) if prompts in v.path.parents
-    ]
+    violations = [v for v in arch_rules.check_vocabulary(REAL_ROOT) if prompts in v.path.parents]
 
     assert any(prompts.glob("extract_topics.v1.md.j2"))
     assert violations == []

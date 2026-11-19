@@ -20,6 +20,7 @@ from tests.unit.api.conftest import (
     FakeJobs,
     FakeNamespaces,
     FakeReads,
+    FakeRetrievals,
     make_settings,
 )
 
@@ -80,6 +81,7 @@ def build_client(
         documents=FakeDocuments(),
         reads=FakeReads(),
         jobs=FakeJobs(),
+        retrievals=FakeRetrievals(),
         pipelines=PipelineRegistry(),
         rate_limiter=limiter,
     )

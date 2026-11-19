@@ -25,11 +25,12 @@ from qumind.core.retrieval.schemas import (
     RetrievalScope,
     RetrievedChunk,
     RetrievedContext,
+    UsableTopics,
 )
 from qumind.core.retrieval.targeted_repo import RankedChunk, TargetedRepo
 from qumind.core.topics.schemas import TopicResolution
 
-__all__ = ["TargetedRetriever", "select_within_budget"]
+__all__ = ["TargetedRetriever", "resolve_usable", "select_within_budget"]
 
 DEFAULT_CHUNKS_PER_TOPIC: Final = 8
 DEFAULT_MAX_DISTANCE: Final = 0.5  # cosine distance; 0 is identical, 1 is unrelated
@@ -93,16 +94,8 @@ class TargetedRetriever:
         topic_ids: Sequence[uuid.UUID],
         budget: TokenBudget,
     ) -> RetrievedContext:
-        found = await self._collections.count_collections(
-            session, scope.namespace_id, scope.collection_ids
-        )
-        if found != len(scope.collection_ids):
-            raise CollectionNotFound
-        requested = tuple(dict.fromkeys(topic_ids))
-        resolution = await self._topics.resolve_topic_ids(
-            session, scope.namespace_id, requested, collection_ids=scope.collection_ids
-        )
-        canonical, dropped = _split_usable(requested, resolution)
+        usable = await resolve_usable(session, self._topics, self._collections, scope, topic_ids)
+        canonical, dropped = usable.canonical, usable.dropped
         if not canonical:
             raise NoUsableTopics
         rankings = [await self._rank(session, scope, topic_id) for topic_id in canonical]
@@ -119,6 +112,15 @@ class TargetedRetriever:
                 dropped_topic_ids=dropped,
             ),
         )
+
+    async def usable_topics(
+        self, session: AsyncSession, scope: RetrievalScope, topic_ids: Sequence[uuid.UUID]
+    ) -> UsableTopics:
+        """Which of ``topic_ids`` ``retrieve`` would use: one resolve query, no chunks (B31).
+
+        Never raises ``NoUsableTopics``; callers decide what an empty ``canonical`` means.
+        """
+        return await resolve_usable(session, self._topics, self._collections, scope, topic_ids)
 
     async def _rank(
         self, session: AsyncSession, scope: RetrievalScope, topic_id: uuid.UUID
@@ -167,10 +169,26 @@ def select_within_budget(
     return chosen
 
 
-def _split_usable(
-    requested: Sequence[uuid.UUID], resolution: TopicResolution
-) -> tuple[list[uuid.UUID], tuple[uuid.UUID, ...]]:
-    """Canonical IDs to search (first-seen order, once each) and the requested IDs dropped."""
+async def resolve_usable(
+    session: AsyncSession,
+    topics: TopicResolver,
+    collections: RetrievalRepo,
+    scope: RetrievalScope,
+    topic_ids: Sequence[uuid.UUID],
+) -> UsableTopics:
+    """The one predicate for a usable topic, shared by ``retrieve`` and ``usable_topics``.
+
+    ``CollectionNotFound`` when a scoped collection is not in the namespace. A topic is usable
+    when its alias resolves to a canonical topic inside the allow-list with ``document_count``
+    above 0. The embedding-model filter is a run-time retrieval concern and stays out.
+    """
+    found = await collections.count_collections(session, scope.namespace_id, scope.collection_ids)
+    if found != len(scope.collection_ids):
+        raise CollectionNotFound
+    requested = tuple(dict.fromkeys(topic_ids))
+    resolution = await topics.resolve_topic_ids(
+        session, scope.namespace_id, requested, collection_ids=scope.collection_ids
+    )
     usable: dict[uuid.UUID, None] = {}
     dropped: list[uuid.UUID] = []
     for topic_id in requested:
@@ -179,7 +197,7 @@ def _split_usable(
             dropped.append(topic_id)
         else:
             usable[canonical_id] = None
-    return list(usable), tuple(dropped)
+    return UsableTopics(canonical=tuple(usable), dropped=tuple(dropped))
 
 
 def _reading_order(

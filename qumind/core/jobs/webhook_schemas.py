@@ -35,7 +35,7 @@ class WebhookPayloadV1(BaseModel):
         description="The job that finished", examples=["7d4e2a10-5b6c-4f3a-8d2e-1c9b0a7e4f22"]
     )
     namespace: str = Field(description="External key of the job's namespace", examples=["org-42"])
-    pipeline: str = Field(description="Pipeline that ran", examples=["assessment"])
+    pipeline: str = Field(description="Pipeline that ran", examples=["grounded_generation"])
     status: Literal["succeeded", "failed"] = Field(
         description="Terminal job status", examples=["succeeded"]
     )

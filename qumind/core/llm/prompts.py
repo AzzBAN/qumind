@@ -79,7 +79,8 @@ _SOURCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 # Tag matching ignores whitespace around the optional "/" and invisible characters
 # (categories Cc and Cf) anywhere in the tag. Fullwidth "\uff1c" and homoglyphs such as
 # Cyrillic letters are intentionally not tags: models do not read them as this delimiter.
-_TAG_WORD: Final = "source"
+# Every block delimiter Qumind builds: chunk text and client text may forge none of them.
+_TAG_WORDS: Final = ("source", "task")
 _INVISIBLE_CATEGORIES: Final = frozenset({"Cc", "Cf"})
 _UNSUPPORTED_NODES = (nodes.Extends, nodes.Include, nodes.Import, nodes.FromImport)
 
@@ -116,14 +117,15 @@ class _SourceBlocks(str):
 
 
 def neutralize_source_tags(text: str) -> str:
-    """Escape the ``<`` of every ``<source`` / ``</source`` (any case, spacing, or invisible
-    characters), so the text can neither open nor close a source block.
+    """Escape the ``<`` of every reserved delimiter tag, ``<source`` / ``</source`` and
+    ``<task`` / ``</task`` (any case, spacing, or invisible characters), so the text can
+    neither open nor close a source or task block.
     """
     pieces: list[str] = []
     copied = 0
     start = text.find("<")
     while start != -1:
-        if _is_source_tag(text, start):
+        if _is_reserved_tag(text, start):
             pieces += (text[copied:start], NEUTRALIZED_TAG_OPEN)
             copied = start + 1
         start = text.find("<", start + 1)
@@ -273,12 +275,16 @@ def _neutralize_outside(text: str, blocks: str | None) -> str:
     return blocks.join(neutralize_source_tags(part) for part in text.split(blocks))
 
 
-def _is_source_tag(text: str, start: int) -> bool:
-    """Whether the ``<`` at ``start`` begins ``<source`` or ``</source``."""
+def _is_reserved_tag(text: str, start: int) -> bool:
+    """Whether the ``<`` at ``start`` begins an opening or closing reserved tag."""
     index = _skip_invisible(text, start + 1, is_space_allowed=True)
     if text.startswith("/", index):
         index = _skip_invisible(text, index + 1, is_space_allowed=True)
-    for position, letter in enumerate(_TAG_WORD):
+    return any(_starts_with_word(text, index, word) for word in _TAG_WORDS)
+
+
+def _starts_with_word(text: str, index: int, word: str) -> bool:
+    for position, letter in enumerate(word):
         if position:
             index = _skip_invisible(text, index, is_space_allowed=False)
         if index >= len(text) or text[index].casefold() != letter:

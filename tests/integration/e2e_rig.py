@@ -122,7 +122,11 @@ def _worker_handlers(
     registry = PipelineRegistry()
     registry.register(METERED_ECHO)
     contexts = PipelineContextFactory(
-        db=db, gateway=gateway, recorders=metering, targeted=TargetedRetriever(topics)
+        db=db,
+        gateway=gateway,
+        recorders=metering,
+        targeted=TargetedRetriever(topics),
+        embedding_model="m",
     )
     jobs = JobService(
         db,

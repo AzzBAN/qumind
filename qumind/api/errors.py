@@ -23,7 +23,7 @@ from qumind.core.errors import (
     QumindError,
 )
 from qumind.core.ingestion.errors import UnsupportedMediaType
-from qumind.core.jobs.errors import InvalidJobInput, UnknownPipeline
+from qumind.core.jobs.errors import INPUT_SCHEMA_INVALID_REASON, InvalidJobInput, UnknownPipeline
 from qumind.core.observability import get_logger
 
 REQUEST_ID_HEADER = "X-Request-Id"
@@ -161,7 +161,7 @@ def _job_submission_error(request: Request, exc: RequestValidationError) -> Qumi
         return UnknownPipeline()
     input_errors = _job_input_errors(exc)
     if input_errors:
-        return InvalidJobInput(data={"errors": input_errors})
+        return InvalidJobInput(data={"reason": INPUT_SCHEMA_INVALID_REASON, "errors": input_errors})
     return None
 
 
@@ -222,7 +222,7 @@ def register_exception_handlers(app: FastAPI, settings: Settings) -> None:
             status=HTTPStatus.UNPROCESSABLE_ENTITY,
             code="validation_error",
             message="The request failed validation",
-            data={"errors": _validation_errors(exc)},
+            data={"reason": INPUT_SCHEMA_INVALID_REASON, "errors": _validation_errors(exc)},
             request_id=_request_id(request),
         )
 

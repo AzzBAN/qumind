@@ -1,11 +1,19 @@
 """Job domain errors. HTTP mapping lives in ``api/errors.py`` only."""
 
+from collections.abc import Sequence
+from typing import Final
+
+from qumind.core.errors import INPUT_SCHEMA_INVALID_REASON as INPUT_SCHEMA_INVALID_REASON
 from qumind.core.errors import (
     ConfigurationError,
     ConflictError,
     InvalidInputError,
+    InvalidRequestError,
     NotFoundError,
 )
+
+COLLECTION_KEYS_NOT_FOUND_REASON: Final = "collection_keys_not_found"
+COLLECTION_KEYS_EMPTY_REASON: Final = "collection_keys_empty"
 
 
 class JobCancelled(ConflictError):  # noqa: N818  # name fixed by plan P1-39
@@ -78,3 +86,42 @@ class ContentNotReady(ConflictError):  # noqa: N818  # name fixed by the spec (c
 
     code = "content_not_ready"
     default_message = "The selected content has not been indexed yet"
+
+
+class CollectionKeysEmpty(InvalidInputError):  # noqa: N818  # mirrors NamespaceNotFound naming
+    """The input carries an empty collection key list (422): there is nothing to resolve."""
+
+    code = "invalid_job_input"
+    default_message = "The job input names no collections"
+
+    def __init__(self) -> None:
+        super().__init__(data={"reason": COLLECTION_KEYS_EMPTY_REASON, "collection_keys": []})
+
+
+class CollectionKeysNotFound(InvalidInputError):  # noqa: N818  # mirrors NamespaceNotFound naming
+    """The input names collection keys this namespace does not have (422, plan B28).
+
+    Deliberately not ``CollectionNotFound`` (a 404-class error): at submission the client sent
+    a bad input, and the whole input is rejected rather than shrinking the allow-list.
+    """
+
+    code = "invalid_job_input"
+    default_message = "The job input names collections that do not exist"
+
+    def __init__(self, keys: Sequence[str]) -> None:
+        super().__init__(
+            data={
+                "reason": COLLECTION_KEYS_NOT_FOUND_REASON,
+                "collection_keys": list(dict.fromkeys(keys)),
+            }
+        )
+
+
+class InvalidRetrievalRequest(InvalidRequestError):  # noqa: N818  # mirrors InvalidJobInput naming
+    """The sync retrieval request breaks a rule or limit (422 ``validation_error``).
+
+    ``data["reason"]`` is one of ``scope_too_large``, ``no_usable_topics``,
+    ``collection_keys_not_found``, ``token_budget_too_large``, ``field_not_allowed`` ...
+    """
+
+    default_message = "The retrieval request is invalid"

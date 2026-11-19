@@ -340,7 +340,7 @@
     "pipeline": {
       "description": "Pipeline that ran",
       "examples": [
-        "assessment"
+        "grounded_generation"
       ],
       "title": "Pipeline",
       "type": "string"

@@ -1,10 +1,12 @@
 """Retrieval domain errors. Messages and ``data`` are client-safe: never document text."""
 
-from typing import ClassVar
+from typing import ClassVar, Final
 
 from qumind.core.errors import InvalidInputError, QumindError
 
 __all__ = ["NoUsableTopics", "ScopeTooLarge"]
+
+NO_USABLE_TOPICS_REASON: Final = "no_usable_topics"
 
 
 class ScopeTooLarge(QumindError):  # noqa: N818  # name mirrors its stable code
@@ -25,3 +27,6 @@ class NoUsableTopics(InvalidInputError):  # noqa: N818  # name mirrors its stabl
 
     code: ClassVar[str] = "invalid_job_input"
     default_message: ClassVar[str] = "None of the requested topics can be used"
+
+    def __init__(self) -> None:
+        super().__init__(data={"reason": NO_USABLE_TOPICS_REASON})

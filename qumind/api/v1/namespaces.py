@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from qumind.api.deps import NamespaceOperations, get_namespaces, require_client_app
 from qumind.api.errors import ErrorEnvelope
 from qumind.api.v1.keys import ExternalKey
+from qumind.api.v1.responses import invalid
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.tenancy.schemas import NamespaceRead
 
@@ -55,7 +56,7 @@ _NOT_FOUND = _error(
     "other client apps and namespaces being deleted)"
 )
 _TOO_LARGE = _error("`payload_too_large`: the request body exceeds the configured limit")
-_INVALID = _error(
+_INVALID = invalid(
     "`validation_error`: the namespace key is empty, too long, or has disallowed characters"
 )
 _INTERNAL = _error("`internal_error`: unexpected server failure")

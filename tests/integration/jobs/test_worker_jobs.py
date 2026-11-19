@@ -109,6 +109,7 @@ class Stack:
             gateway=gateway,
             recorders=MeteringService(db, {}, "USD"),
             targeted=TargetedRetriever(topics),
+            embedding_model="m",
         )
         self.jobs = JobService(db, registry, context_factory=contexts.for_prevalidate)
         runner = JobRunner(

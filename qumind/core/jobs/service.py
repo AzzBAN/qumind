@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from qumind.core.db.rls import RlsContext
 from qumind.core.ingestion.tasks import TaskEnqueuer, enqueue_after_commit
 from qumind.core.jobs.errors import (
+    INPUT_SCHEMA_INVALID_REASON,
     IdempotencyKeyConflict,
     InvalidJobInput,
     InvalidJobTransition,
@@ -147,10 +148,11 @@ async def lock_namespace_for_cancel(session: AsyncSession, namespace_id: uuid.UU
 def _validation_data(error: ValidationError) -> dict[str, object]:
     """Field paths and messages only; never the submitted values."""
     return {
+        "reason": INPUT_SCHEMA_INVALID_REASON,
         "errors": [
             {"loc": [str(part) for part in item["loc"]], "message": item["msg"]}
             for item in error.errors(include_input=False, include_url=False)
-        ]
+        ],
     }
 
 

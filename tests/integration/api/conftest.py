@@ -13,7 +13,7 @@ from pydantic import SecretStr
 from qumind.api.app import create_app
 from qumind.core.auth.keys import generate_key
 from qumind.core.auth.service import AuthService
-from qumind.core.config import FetchSettings, TopicSettings
+from qumind.core.config import FetchSettings, ModelRetrySettings, RetrievalSettings, TopicSettings
 from qumind.core.db.session import Database
 from qumind.core.documents.deletion import DocumentDeletion
 from qumind.core.documents.service import DocumentService
@@ -21,13 +21,17 @@ from qumind.core.ingestion.commands import DocumentCommands
 from qumind.core.ingestion.reads import CollectionReads
 from qumind.core.ingestion.tasks import TaskEnqueuer
 from qumind.core.jobs.commands import JobCommands
+from qumind.core.jobs.context import PipelineContextFactory
 from qumind.core.jobs.operations import JobOperations
-from qumind.core.jobs.pipeline import PipelineContext, PipelineRegistration
+from qumind.core.jobs.pipeline import PipelineRegistration
 from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.jobs.registry import PipelineRegistry
+from qumind.core.jobs.retrievals import RetrievalOperations
 from qumind.core.jobs.service import JobService
+from qumind.core.llm.gateway import ModelGateway
 from qumind.core.metering.service import MeteringService
 from qumind.core.net import AddressPolicy
+from qumind.core.retrieval.targeted import TargetedRetriever
 from qumind.core.tenancy.commands import NamespaceCommands
 from qumind.core.topics.service import TopicService
 from tests.fakes.echo_pipeline import ECHO_PIPELINE
@@ -90,22 +94,37 @@ def commands(
     )
 
 
-def _no_prevalidate_context(namespace_id: uuid.UUID) -> PipelineContext:
-    msg = "the echo pipeline declares no prevalidate"
-    raise AssertionError(msg)
+def _contexts(
+    app_db: Database, embedding_model: str, metering: MeteringService
+) -> PipelineContextFactory:
+    return PipelineContextFactory(
+        db=app_db,
+        gateway=ModelGateway(models={}, retry=ModelRetrySettings(), client=httpx.AsyncClient()),
+        recorders=metering,
+        targeted=TargetedRetriever(TopicService(TopicSettings())),
+        embedding_model=embedding_model,
+    )
+
+
+def retrieval_wiring(app_db: Database, embedding_model: str = "m") -> RetrievalOperations:
+    """The real retrieval use case over the test database (no model server)."""
+    contexts = _contexts(app_db, embedding_model, MeteringService(app_db, {}, "USD"))
+    return RetrievalOperations(app_db, contexts, RetrievalSettings())
 
 
 def job_wiring(
     app_db: Database,
     queue: TaskEnqueuer,
     registrations: Sequence[PipelineRegistration[Any, Any]] = (ECHO_PIPELINE,),
+    embedding_model: str = "m",
 ) -> tuple[JobOperations, PipelineRegistry]:
     """Real job use cases over the test database; only ``registrations`` (echo) are known."""
     registry = PipelineRegistry()
     for registration in registrations:
         registry.register(registration)
-    service = JobService(app_db, registry, context_factory=_no_prevalidate_context)
     metering = MeteringService(app_db, {}, "USD")
+    contexts = _contexts(app_db, embedding_model, metering)
+    service = JobService(app_db, registry, context_factory=contexts.for_prevalidate)
     return JobOperations(app_db, JobCommands(service, queue), metering), registry
 
 
@@ -114,8 +133,9 @@ def build_app(
     commands: DocumentCommands,
     queue: TaskEnqueuer,
     registrations: Sequence[PipelineRegistration[Any, Any]] = (ECHO_PIPELINE,),
+    embedding_model: str = "m",
 ) -> FastAPI:
-    jobs, registry = job_wiring(app_db, queue, registrations)
+    jobs, registry = job_wiring(app_db, queue, registrations, embedding_model)
     return create_app(
         make_settings(),
         auth=AuthService(app_db.control_plane_session, PEPPER),
@@ -124,6 +144,7 @@ def build_app(
         documents=commands,
         reads=CollectionReads(app_db),
         jobs=jobs,
+        retrievals=retrieval_wiring(app_db, embedding_model),
         pipelines=registry,
     )
 

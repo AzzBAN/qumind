@@ -44,13 +44,20 @@ def test_shipped_samples_cover_english_and_indonesian() -> None:
     assert len(docs) >= 4
 
 
-def test_assess_fails_clearly_when_the_pipeline_is_not_registered() -> None:
+def test_unregistered_pipeline_reports_not_available() -> None:
     result = CliRunner().invoke(
-        app, ["assess", "--client-app", "00000000-0000-0000-0000-000000000001"]
+        app,
+        [
+            "assess",
+            "--client-app",
+            "00000000-0000-0000-0000-000000000001",
+            "--pipeline",
+            "unregistered",
+        ],
     )
 
     assert result.exit_code == 1
-    assert "pipeline not available: assessment" in result.stderr
+    assert "pipeline not available: unregistered" in result.stderr
 
 
 def test_ingest_rejects_a_missing_directory(tmp_path: Path) -> None:

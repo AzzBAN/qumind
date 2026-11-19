@@ -6,6 +6,7 @@ Missing directories are treated as empty.
 """
 
 import ast
+import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -46,11 +47,23 @@ CODE_VOCABULARY = frozenset(
         "quanziz",
         "chapter",
         "question",
+        "assessment",
+        "quiz",
+        "quizzes",
+        "learner",
+        "difficulty",
     }
 )
 PROMPT_VOCABULARY = CODE_VOCABULARY | {"module"}
 
+# Adjacent-word pairs that are forbidden together although each word is fine alone ("answer",
+# "key", "api_key"). The second word may be plural.
+FORBIDDEN_PAIRS = frozenset({("answer", "key")})
+
 _WORD_RE = re.compile(r"[A-Za-z]+")
+# Words only pair up inside one run of letters, whitespace, "_" and "-"; any other character
+# (".", ",", "(", quotes, ...) ends the run, so "the answer. Key points" is not a pair.
+_RUN_RE = re.compile(r"[A-Za-z\s_-]+")
 _CAMEL_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 
 
@@ -248,9 +261,28 @@ def _words(text: str) -> list[str]:
     return [w.lower() for chunk in _WORD_RE.findall(text) for w in _CAMEL_RE.findall(chunk)]
 
 
+def _pair_hits(text: str) -> set[str]:
+    """Forbidden adjacent pairs such as ``answer_key``, ``AnswerKeys``, "answer key", "answer-key".
+
+    Matches across snake_case, camelCase, spaces, newlines and hyphens (words in one run, see
+    ``_RUN_RE``) but not across punctuation. Each word of a pair stays legal on its own.
+    """
+    found: set[str] = set()
+    for run in _RUN_RE.findall(text):
+        words = _words(run)
+        for first, second in itertools.pairwise(words):
+            if (first, second.removesuffix("s")) in FORBIDDEN_PAIRS:
+                found.add(f"{first} {second}")
+    return found
+
+
 def _hits(text: str, vocabulary: frozenset[str]) -> list[str]:
-    """Whole-word matches (optional plural 's'); 'example' and 'tenancy' do not match."""
-    return sorted({w for w in _words(text) for w in (w, w.removesuffix("s")) if w in vocabulary})
+    """Whole-word matches (optional plural 's'); 'example' and 'tenancy' do not match.
+
+    Also reports forbidden adjacent pairs (``FORBIDDEN_PAIRS``), e.g. "answer key".
+    """
+    words = {w for w in _words(text) for w in (w, w.removesuffix("s")) if w in vocabulary}
+    return sorted(words | _pair_hits(text))
 
 
 def _identifiers(tree: ast.AST) -> Iterator[tuple[str, int]]:
@@ -274,18 +306,17 @@ def _identifiers(tree: ast.AST) -> Iterator[tuple[str, int]]:
                 yield name, lineno
 
 
-def check_core_vocabulary(root: Path) -> list[Violation]:
-    core = root / "core"
+def check_vocabulary(root: Path) -> list[Violation]:
     found = []
-    for path in _py_files(core):
+    for path in _py_files(root):
         for word in _hits(path.stem, CODE_VOCABULARY):
             found.append(Violation("vocabulary", path, 0, f"file name uses '{word}'"))
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for text, lineno in _identifiers(tree):
             for word in _hits(text, CODE_VOCABULARY):
                 found.append(Violation("vocabulary", path, lineno, f"uses '{word}'"))
-    prompts = [p for d in core.rglob("prompts") if d.is_dir() for p in d.rglob("*") if p.is_file()]
-    for path in sorted(prompts) if core.is_dir() else []:
+    prompts = [p for d in root.rglob("prompts") if d.is_dir() for p in d.rglob("*") if p.is_file()]
+    for path in sorted(prompts) if root.is_dir() else []:
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             for word in _hits(line, PROMPT_VOCABULARY):
                 found.append(Violation("vocabulary", path, lineno, f"prompt uses '{word}'"))

@@ -1,4 +1,5 @@
-"""``DbRetrieval`` readiness (R3): ``content_not_ready`` only when nothing is indexed at all."""
+"""``DbRetrieval``: readiness (R3: ``content_not_ready`` only when nothing is indexed at all)
+and the forced ``full_scope`` and ``coverage`` strategies (P2B-02a)."""
 
 import uuid
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ from qumind.core.db.session import Database
 from qumind.core.jobs.context import DbRetrieval
 from qumind.core.jobs.errors import ContentNotReady
 from qumind.core.retrieval.budget import TokenBudget
+from qumind.core.retrieval.errors import ScopeTooLarge
 from qumind.core.retrieval.repo import RetrievalRepo
 from qumind.core.retrieval.targeted import TargetedRetriever
 from qumind.core.topics.service import TopicService
@@ -118,3 +120,98 @@ async def test_readiness_check_does_not_see_another_namespaces_indexed_documents
         cross = await RetrievalRepo().has_indexed_documents(session, world.ns_a, (col_b,))
 
     assert (own, foreign, owner, cross) == (False, False, True, False)
+
+
+# --- forced strategies (P2B-02a) ----------------------------------------------------------
+
+
+async def test_forced_full_scope_returns_every_served_chunk_in_path_order(
+    app_db: Database, world: World
+) -> None:
+    col = await make_collection(app_db, world.ns_a, "c")
+    await make_document(app_db, world.ns_a, col, "b", [DIGESTION], path=[segment("unit-2", 1)])
+    await make_document(app_db, world.ns_a, col, "a", [PHOTO], path=[segment("unit-1", 0)])
+
+    context = await _retrieval(app_db, world.ns_a).full_scope(scope_of(world.ns_a, col), BUDGET)
+
+    assert context.metadata.strategy == "full_scope"
+    assert [chunk.text for chunk in context.chunks] == [PHOTO, DIGESTION]
+
+
+async def test_forced_full_scope_too_large_raises_scope_too_large_without_fallback(
+    app_db: Database, world: World
+) -> None:
+    col = await make_collection(app_db, world.ns_a, "c")
+    await make_document(app_db, world.ns_a, col, "d", [PHOTO, DIGESTION], token_count=60)
+
+    with pytest.raises(ScopeTooLarge) as caught:
+        await _retrieval(app_db, world.ns_a).full_scope(
+            scope_of(world.ns_a, col), TokenBudget(max_tokens=100)
+        )
+
+    assert caught.value.code == "scope_too_large"
+    assert caught.value.data == {"total_tokens": 120, "budget_tokens": 100}
+
+
+async def test_forced_coverage_runs_even_when_the_scope_fits(
+    app_db: Database, world: World
+) -> None:
+    col = await make_collection(app_db, world.ns_a, "c")
+    await make_document(app_db, world.ns_a, col, "d", [PHOTO, DIGESTION])
+
+    context = await _retrieval(app_db, world.ns_a).coverage(scope_of(world.ns_a, col), BUDGET)
+
+    assert context.metadata.strategy == "coverage"
+    assert len(context.chunks) == 2
+
+
+async def test_forced_coverage_stays_within_the_budget_and_reports_uncovered_groups(
+    app_db: Database, world: World
+) -> None:
+    col = await make_collection(app_db, world.ns_a, "c")
+    await make_document(
+        app_db, world.ns_a, col, "a", [PHOTO], path=[segment("unit-1", 0)], token_count=80
+    )
+    await make_document(
+        app_db, world.ns_a, col, "b", [DIGESTION], path=[segment("unit-2", 1)], token_count=80
+    )
+
+    context = await _retrieval(app_db, world.ns_a).coverage(
+        scope_of(world.ns_a, col), TokenBudget(max_tokens=100), max_groups=1
+    )
+
+    assert context.metadata.token_count <= 100
+    assert len(context.chunks) == 1
+    assert len(context.metadata.uncovered_group_keys) == 1
+
+
+@pytest.mark.parametrize("strategy", ["full_scope", "coverage", "targeted"])
+async def test_every_strategy_raises_content_not_ready_when_no_document_is_indexed(
+    app_db: Database, world: World, strategy: str
+) -> None:
+    col = await make_collection(app_db, world.ns_a, "c")
+    await make_document(app_db, world.ns_a, col, "d", [PHOTO], indexed=False)
+    retrieval = _retrieval(app_db, world.ns_a)
+    scope = scope_of(world.ns_a, col)
+    calls = {
+        "full_scope": lambda: retrieval.full_scope(scope, BUDGET),
+        "coverage": lambda: retrieval.coverage(scope, BUDGET),
+        "targeted": lambda: retrieval.targeted(scope, [uuid.uuid4()], BUDGET),
+    }
+
+    with pytest.raises(ContentNotReady):
+        await calls[strategy]()
+
+
+@pytest.mark.parametrize("strategy", ["full_scope", "coverage"])
+async def test_forced_strategies_refuse_a_scope_of_another_namespace(
+    app_db: Database, world: World, strategy: str
+) -> None:
+    col_b = await make_collection(app_db, world.ns_b, "c")
+    await make_document(app_db, world.ns_b, col_b, "d", [PHOTO])
+    retrieval = _retrieval(app_db, world.ns_a)
+    scope = scope_of(world.ns_b, col_b)
+    call = retrieval.full_scope if strategy == "full_scope" else retrieval.coverage
+
+    with pytest.raises(ValueError, match="namespace other than the job's"):
+        await call(scope, BUDGET)
