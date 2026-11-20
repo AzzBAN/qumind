@@ -47,7 +47,7 @@ class UsageStore(Protocol):
 
 
 class MeteringRecorder:
-    """Implements ``UsageRecorder`` for one job attempt or one indexed document."""
+    """Implements ``UsageRecorder`` for a job attempt, an indexed document, or a sync request."""
 
     def __init__(
         self,

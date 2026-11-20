@@ -1,8 +1,8 @@
-"""Typed usage sources and read models for usage summaries (spec §6.3, D20, D22).
+"""Typed usage sources and read models for usage summaries (spec §6.3, D20, D22, D36).
 
-A ``usage_event`` row has one of two shapes (a CHECK enforces it). ``JobUsage`` and
-``IndexingUsage`` each carry exactly the columns of one shape, so the wrong combination
-cannot be constructed.
+A ``usage_event`` row has one of three shapes (a CHECK enforces it). ``JobUsage``,
+``IndexingUsage``, and ``RequestUsage`` each carry exactly the columns of one shape, so
+the wrong combination cannot be constructed.
 """
 
 import uuid
@@ -41,7 +41,15 @@ class IndexingUsage:
             raise InvalidUsageSource(msg)
 
 
-type UsageSourceRef = JobUsage | IndexingUsage
+@dataclass(frozen=True, slots=True)
+class RequestUsage:
+    """Usage made by a synchronous model call outside a job or indexing run (D36)."""
+
+    namespace_id: uuid.UUID
+    request_id: uuid.UUID
+
+
+type UsageSourceRef = JobUsage | IndexingUsage | RequestUsage
 
 
 @dataclass(frozen=True, slots=True)
