@@ -68,6 +68,9 @@ CASES: dict[RouteKey, Case] = {
     ("post", f"{DOC}/files/fetch"): Case({"json": {"url": FETCH_URL}}),
     ("post", f"{NS_BASE}/jobs"): Case({"json": ECHO_BODY}),
     ("post", f"{NS_BASE}/retrievals"): Case({"json": {"collection_keys": [COLLECTION]}}),
+    ("post", f"{NS_BASE}/similarity/pairs"): Case(
+        {"json": {"texts": ["alpha", "beta"], "min_score": 0.5}}
+    ),
     ("get", f"{NS_BASE}/jobs/{{job_id}}"): Case(),
 }
 
@@ -85,6 +88,7 @@ def namespace_routes() -> list[RouteKey]:
         reads=MagicMock(),
         jobs=MagicMock(),
         retrievals=MagicMock(),
+        similarity=MagicMock(),
         pipelines=registry,
     )
     paths: dict[str, dict[str, Any]] = app.openapi()["paths"]

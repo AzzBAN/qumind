@@ -34,6 +34,7 @@ from qumind.core.jobs.operations import JobOperations
 from qumind.core.jobs.registry import PipelineRegistry
 from qumind.core.jobs.runner import JobRunner
 from qumind.core.jobs.service import JobService
+from qumind.core.jobs.similarity import SimilarityOperations
 from qumind.core.jobs.sweeper import Sweeper, SweepRepo
 from qumind.core.jobs.tasks import RetryDelays
 from qumind.core.jobs.webhook_sender import GuardedWebhookSender
@@ -45,6 +46,7 @@ from qumind.core.llm.transport import build_http_client
 from qumind.core.metering.service import MeteringService
 from qumind.core.net import AddressPolicy
 from qumind.core.retrieval.targeted import TargetedRetriever
+from qumind.core.similarity.service import SimilarityService
 from qumind.core.tenancy.purge import PurgeResumeScan, PurgeService
 from qumind.core.topics.extractor import TopicExtractor
 from qumind.core.topics.service import TopicService
@@ -65,6 +67,7 @@ class WorkerRuntime:
     # Use cases the local harness (qumind-cli) drives; the worker itself only needs ``handlers``.
     documents: DocumentCommands
     jobs: JobOperations
+    similarity: SimilarityOperations
 
     async def aclose(self) -> None:
         await self.fetcher.aclose()
@@ -190,6 +193,9 @@ def build_runtime(
         webhook_sender,
         documents=cleanup,
         jobs=JobOperations(database, JobCommands(jobs, queue), metering),
+        similarity=SimilarityOperations(
+            database, SimilarityService(embedder, settings.similarity), metering
+        ),
     )
     return runtime, embedder
 

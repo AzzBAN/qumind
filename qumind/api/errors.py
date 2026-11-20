@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from http import HTTPStatus
-from typing import Any
+from typing import Any, Final
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -24,10 +24,12 @@ from qumind.core.errors import (
 )
 from qumind.core.ingestion.errors import UnsupportedMediaType
 from qumind.core.jobs.errors import INPUT_SCHEMA_INVALID_REASON, InvalidJobInput, UnknownPipeline
+from qumind.core.llm.errors import ModelUnavailable
 from qumind.core.observability import get_logger
 
 REQUEST_ID_HEADER = "X-Request-Id"
 INTERNAL_ERROR_MESSAGE = "An internal error occurred"
+MODEL_UNAVAILABLE_RETRY_AFTER_S: Final = 5
 JSON_INVALID_TYPE = "json_invalid"
 UNION_TAG_INVALID_TYPE = "union_tag_invalid"  # several pipelines installed
 LITERAL_ERROR_TYPE = "literal_error"  # one pipeline installed: its name is a Literal
@@ -43,6 +45,7 @@ _STATUS_BY_ERROR: tuple[tuple[type[QumindError], int], ...] = (
     (ConflictError, HTTPStatus.CONFLICT),
     (PayloadTooLargeError, HTTPStatus.REQUEST_ENTITY_TOO_LARGE),
     (InvalidInputError, HTTPStatus.UNPROCESSABLE_ENTITY),
+    (ModelUnavailable, HTTPStatus.SERVICE_UNAVAILABLE),
 )
 
 _HTTP_ERRORS: Mapping[int, tuple[str, str]] = {
@@ -123,6 +126,8 @@ def _error_headers(exc: QumindError, status: int) -> dict[str, str] | None:
         return {"WWW-Authenticate": "Bearer"}
     if isinstance(exc, RateLimited):
         return {"Retry-After": str(exc.retry_after_s)}
+    if isinstance(exc, ModelUnavailable):
+        return {"Retry-After": str(MODEL_UNAVAILABLE_RETRY_AFTER_S)}
     return None
 
 
@@ -171,11 +176,13 @@ def register_exception_handlers(app: FastAPI, settings: Settings) -> None:
     async def handle_domain(request: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, QumindError)  # noqa: S101  # narrowing for mypy
         status = _status_for(exc)
-        if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+        if status == HTTPStatus.INTERNAL_SERVER_ERROR:
             log.error("domain_error", code=exc.code, error_type=type(exc).__name__)
             message, data = INTERNAL_ERROR_MESSAGE, None
             code = QumindError.code
         else:
+            if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+                log.warning("domain_error", code=exc.code, error_type=type(exc).__name__)
             message, data, code = exc.message, exc.data, exc.code
         headers = _error_headers(exc, status)
         return error_response(

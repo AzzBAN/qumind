@@ -20,6 +20,7 @@ from qumind.core.ingestion.reads import CollectionStatusRead
 from qumind.core.jobs.operations import JobDetail
 from qumind.core.jobs.retrievals import RetrievalQuery, RetrievalResult
 from qumind.core.jobs.schemas import SubmitResult
+from qumind.core.similarity.schemas import SimilarityRequest, SimilarityResult
 from qumind.core.tenancy.schemas import NamespaceRead
 from qumind.core.topics.listing import DEFAULT_PAGE_SIZE, TopicPage
 
@@ -147,6 +148,24 @@ class RetrievalApiOperations(Protocol):
     async def retrieve(
         self, client_app_id: uuid.UUID, namespace_key: str, query: RetrievalQuery
     ) -> RetrievalResult: ...
+
+
+class SimilarityApiOperations(Protocol):
+    """Satisfied by ``core.jobs.similarity.SimilarityOperations``."""
+
+    async def score_pairs(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        request: SimilarityRequest,
+        *,
+        request_id: uuid.UUID | None = None,
+    ) -> SimilarityResult: ...
+
+
+def get_similarity(request: Request) -> SimilarityApiOperations:
+    operations: SimilarityApiOperations = request.app.state.similarity
+    return operations
 
 
 def get_retrievals(request: Request) -> RetrievalApiOperations:

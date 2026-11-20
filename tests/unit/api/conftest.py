@@ -10,7 +10,7 @@ import pytest
 from pydantic import SecretStr
 
 from qumind.api.app import create_app
-from qumind.api.deps import ReadinessCheck, RetrievalApiOperations
+from qumind.api.deps import ReadinessCheck, RetrievalApiOperations, SimilarityApiOperations
 from qumind.core.auth.errors import InvalidApiKey
 from qumind.core.auth.schemas import ClientApp
 from qumind.core.config import Env, Settings
@@ -34,6 +34,7 @@ from qumind.core.jobs.registry import PipelineRegistry
 from qumind.core.jobs.retrievals import RetrievalQuery, RetrievalResult
 from qumind.core.jobs.schemas import JobRead, SubmitResult
 from qumind.core.metering.schemas import AttemptUsageSummary, JobUsageSummary, RoleUsageSummary
+from qumind.core.similarity.schemas import SimilarityRequest, SimilarityResult
 from qumind.core.tenancy.errors import NamespaceFrozen, NamespaceNotFound
 from qumind.core.tenancy.models import NamespaceStatus
 from qumind.core.tenancy.schemas import NamespaceRead
@@ -394,6 +395,27 @@ class FakeRetrievals:
         return RetrievalResult("full_scope", "m", (), (), (), 0, 100)
 
 
+class FakeSimilarity:
+    """Records requests; returns an empty pair list unless ``error`` is set."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[uuid.UUID, str, SimilarityRequest, uuid.UUID | None]] = []
+        self.error: Exception | None = None
+
+    async def score_pairs(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        request: SimilarityRequest,
+        *,
+        request_id: uuid.UUID | None = None,
+    ) -> SimilarityResult:
+        self.calls.append((client_app_id, namespace_key, request, request_id))
+        if self.error is not None:
+            raise self.error
+        return SimilarityResult(embedding_model="embedder-v1", pairs=())
+
+
 type ClientFactory = Callable[..., httpx.AsyncClient]
 
 
@@ -409,6 +431,7 @@ async def make_client() -> AsyncIterator[ClientFactory]:
         raise_app_exceptions: bool = False,
         registry: PipelineRegistry | None = None,
         retrievals: RetrievalApiOperations | None = None,
+        similarity: SimilarityApiOperations | None = None,
     ) -> httpx.AsyncClient:
         if registry is None:
             registry = PipelineRegistry()
@@ -422,6 +445,7 @@ async def make_client() -> AsyncIterator[ClientFactory]:
             reads=FakeReads(),
             jobs=FakeJobs(),
             retrievals=retrievals or FakeRetrievals(),
+            similarity=similarity or FakeSimilarity(),
             pipelines=registry,
         )
         factory.app = app  # type: ignore[attr-defined]  # test convenience

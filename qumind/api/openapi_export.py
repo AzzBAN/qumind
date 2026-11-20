@@ -29,6 +29,7 @@ from qumind.core.jobs.operations import JobDetail
 from qumind.core.jobs.registry import ENTRY_POINT_GROUP, PipelineRegistry
 from qumind.core.jobs.retrievals import RetrievalQuery, RetrievalResult
 from qumind.core.jobs.schemas import SubmitResult
+from qumind.core.similarity.schemas import SimilarityRequest, SimilarityResult
 from qumind.core.tenancy.schemas import NamespaceRead
 from qumind.core.topics.listing import DEFAULT_PAGE_SIZE, TopicPage
 
@@ -143,6 +144,16 @@ class _Unused:
     ) -> RetrievalResult:
         raise NotImplementedError
 
+    async def score_pairs(
+        self,
+        client_app_id: uuid.UUID,
+        namespace_key: str,
+        request: SimilarityRequest,
+        *,
+        request_id: uuid.UUID | None = None,
+    ) -> SimilarityResult:
+        raise NotImplementedError
+
 
 def _own_pipelines() -> PipelineRegistry:
     """Pipelines shipped by this distribution only, so the snapshot never depends on whatever
@@ -177,6 +188,7 @@ def build_openapi(pipelines: PipelineRegistry | None = None) -> dict[str, Any]:
         reads=_Unused(),
         jobs=_Unused(),
         retrievals=_Unused(),
+        similarity=_Unused(),
         pipelines=pipelines if pipelines is not None else _own_pipelines(),
     )
     spec: dict[str, Any] = json.loads(json.dumps(app.openapi()))

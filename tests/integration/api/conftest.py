@@ -11,9 +11,17 @@ from fastapi import FastAPI
 from pydantic import SecretStr
 
 from qumind.api.app import create_app
+from qumind.api.deps import SimilarityApiOperations
+from qumind.api.ratelimit import RateLimiter
 from qumind.core.auth.keys import generate_key
 from qumind.core.auth.service import AuthService
-from qumind.core.config import FetchSettings, ModelRetrySettings, RetrievalSettings, TopicSettings
+from qumind.core.config import (
+    FetchSettings,
+    ModelRetrySettings,
+    RetrievalSettings,
+    SimilaritySettings,
+    TopicSettings,
+)
 from qumind.core.db.session import Database
 from qumind.core.documents.deletion import DocumentDeletion
 from qumind.core.documents.service import DocumentService
@@ -28,17 +36,19 @@ from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.jobs.registry import PipelineRegistry
 from qumind.core.jobs.retrievals import RetrievalOperations
 from qumind.core.jobs.service import JobService
+from qumind.core.jobs.similarity import SimilarityOperations
 from qumind.core.llm.gateway import ModelGateway
 from qumind.core.metering.service import MeteringService
 from qumind.core.net import AddressPolicy
 from qumind.core.retrieval.targeted import TargetedRetriever
+from qumind.core.similarity.service import SimilarityService, TextEmbedder
 from qumind.core.tenancy.commands import NamespaceCommands
 from qumind.core.topics.service import TopicService
 from tests.fakes.echo_pipeline import ECHO_PIPELINE
 from tests.fakes.file_store import FakeFileStore
 from tests.integration.seeding import owner_engine, seed_api_key, seed_client_app
 from tests.support.postgres import DbUrls
-from tests.unit.api.conftest import make_settings
+from tests.unit.api.conftest import FakeSimilarity, make_settings
 
 PEPPER = SecretStr("integration-pepper")
 
@@ -128,12 +138,43 @@ def job_wiring(
     return JobOperations(app_db, JobCommands(service, queue), metering), registry
 
 
+def similarity_wiring(
+    app_db: Database,
+    embedder: TextEmbedder | None = None,
+    *,
+    settings: SimilaritySettings | None = None,
+    metering: MeteringService | None = None,
+) -> SimilarityApiOperations:
+    """Real ``SimilarityOperations`` over the test database (or a stub when no embedder)."""
+    if embedder is None:
+        return SimilarityOperations(
+            app_db,
+            _UnconfiguredSimilarity(),
+            metering or MeteringService(app_db, {}, "USD"),
+        )
+    return SimilarityOperations(
+        app_db,
+        SimilarityService(embedder, settings),
+        metering or MeteringService(app_db, {}, "USD"),
+    )
+
+
+class _UnconfiguredSimilarity:
+    """Placeholder scorer for tests that never call similarity past namespace resolution."""
+
+    async def score_pairs(self, request: Any, *, recorder: Any) -> Any:
+        return await FakeSimilarity().score_pairs(uuid.UUID(int=0), "", request, request_id=None)
+
+
 def build_app(
     app_db: Database,
     commands: DocumentCommands,
     queue: TaskEnqueuer,
     registrations: Sequence[PipelineRegistration[Any, Any]] = (ECHO_PIPELINE,),
     embedding_model: str = "m",
+    *,
+    similarity: SimilarityApiOperations | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     jobs, registry = job_wiring(app_db, queue, registrations, embedding_model)
     return create_app(
@@ -145,7 +186,9 @@ def build_app(
         reads=CollectionReads(app_db),
         jobs=jobs,
         retrievals=retrieval_wiring(app_db, embedding_model),
+        similarity=similarity or similarity_wiring(app_db),
         pipelines=registry,
+        rate_limiter=rate_limiter,
     )
 
 
