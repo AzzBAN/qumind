@@ -18,6 +18,7 @@ from qumind.api.deps import (
     NamespaceOperations,
     ReadinessCheck,
     RetrievalApiOperations,
+    SimilarityApiOperations,
 )
 from qumind.api.errors import ErrorEnvelope, register_exception_handlers
 from qumind.api.middleware import BodySizeLimitMiddleware, RequestIdMiddleware
@@ -33,6 +34,7 @@ from qumind.api.v1 import files as file_routes
 from qumind.api.v1 import jobs as job_routes
 from qumind.api.v1 import namespaces as namespace_routes
 from qumind.api.v1 import retrievals as retrieval_routes
+from qumind.api.v1 import similarity as similarity_routes
 from qumind.api.v1 import topics as topic_routes
 from qumind.core.auth.service import AuthService
 from qumind.core.config import Settings
@@ -50,6 +52,7 @@ from qumind.core.jobs.operations import JobOperations
 from qumind.core.jobs.registry import PipelineRegistry
 from qumind.core.jobs.retrievals import RetrievalOperations
 from qumind.core.jobs.service import JobService
+from qumind.core.jobs.similarity import SimilarityOperations
 from qumind.core.llm.embedder import Embedder
 from qumind.core.llm.gateway import ModelGateway
 from qumind.core.llm.startup import warn_unauthenticated_model_roles
@@ -62,6 +65,7 @@ from qumind.core.observability import (
     instrument_sqlalchemy,
 )
 from qumind.core.retrieval.targeted import TargetedRetriever
+from qumind.core.similarity.service import SimilarityService
 from qumind.core.tenancy.commands import NamespaceCommands
 from qumind.core.topics.service import TopicService
 
@@ -94,6 +98,7 @@ def create_app(
     reads: CollectionReadOperations,
     jobs: JobApiOperations,
     retrievals: RetrievalApiOperations,
+    similarity: SimilarityApiOperations,
     pipelines: PipelineRegistry,
     rate_limiter: RateLimiter | None = None,
     lifespan: Lifespan[FastAPI] | None = None,
@@ -108,6 +113,7 @@ def create_app(
     app.state.reads = reads
     app.state.jobs = jobs
     app.state.retrievals = retrievals
+    app.state.similarity = similarity
     app.state.rate_limiter = rate_limiter
     register_exception_handlers(app, settings)
     app.include_router(health.router)
@@ -118,6 +124,7 @@ def create_app(
         file_routes.router,
         topic_routes.router,
         retrieval_routes.router,
+        similarity_routes.router,
         job_routes.build_router(pipelines),
     ):
         # Rate limit runs after API-key auth: enforce_rate_limit depends on require_client_app.
@@ -164,14 +171,18 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     metering = MeteringService(database, resolved.models, resolved.cost_currency)
     pipelines = PipelineRegistry.from_entry_points()
     model_gateway = ModelGateway.from_settings(resolved, model_http)
+    embedder = Embedder.from_settings(model_gateway, resolved)
     contexts = PipelineContextFactory(
         db=database,
         gateway=model_gateway,
         recorders=metering,
         targeted=TargetedRetriever(topics),
-        embedding_model=Embedder.from_settings(model_gateway, resolved).model,
+        embedding_model=embedder.model,
     )
     job_service = JobService(database, pipelines, context_factory=contexts.for_prevalidate)
+    similarity_ops = SimilarityOperations(
+        database, SimilarityService(embedder, resolved.similarity), metering
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -203,6 +214,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         reads=CollectionReads(database),
         jobs=JobOperations(database, JobCommands(job_service, queue), metering),
         retrievals=RetrievalOperations(database, contexts, resolved.retrieval),
+        similarity=similarity_ops,
         pipelines=pipelines,
         rate_limiter=RateLimiter(RedisWindowCounter(redis), resolved.rate_limit),
         readiness=[

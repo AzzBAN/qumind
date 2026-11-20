@@ -37,6 +37,7 @@ from tests.integration.api.conftest import (
     SeededApp,
     job_wiring,
     retrieval_wiring,
+    similarity_wiring,
 )
 from tests.unit.api.conftest import make_settings
 
@@ -493,5 +494,6 @@ def _app_with(app_db: Database, commands: DocumentCommands) -> FastAPI:
         reads=CollectionReads(app_db),
         jobs=jobs,
         retrievals=retrieval_wiring(app_db),
+        similarity=similarity_wiring(app_db),
         pipelines=registry,
     )

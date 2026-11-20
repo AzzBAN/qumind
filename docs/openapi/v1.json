@@ -1564,6 +1564,138 @@
         "title": "RoleUsageReport",
         "type": "object"
       },
+      "SimilarityPairResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "description": "Zero-based index into `texts`",
+            "examples": [
+              0
+            ],
+            "minimum": 0.0,
+            "title": "A",
+            "type": "integer"
+          },
+          "b": {
+            "description": "Zero-based index into `against` when supplied, otherwise into `texts` (`a < b`)",
+            "examples": [
+              1
+            ],
+            "minimum": 0.0,
+            "title": "B",
+            "type": "integer"
+          },
+          "score": {
+            "description": "Cosine similarity of the two texts under `embedding_model`",
+            "examples": [
+              0.93
+            ],
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "a",
+          "b",
+          "score"
+        ],
+        "title": "SimilarityPairResponse",
+        "type": "object"
+      },
+      "SimilarityPairsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "against": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional second list of texts, subject to the same per-list limits as `texts`. When omitted or null, `texts` is compared with itself (`0 <= a < b < len(texts)`); when supplied, pairs are cross-set `(a, b)` with `a` indexing `texts` and `b` indexing `against`",
+            "examples": [
+              null
+            ],
+            "title": "Against"
+          },
+          "max_pairs": {
+            "default": 200,
+            "description": "Most pairs to return, after sorting by score descending. At most `QUMIND_SIMILARITY__MAX_PAIRS` (default 1000)",
+            "examples": [
+              200
+            ],
+            "minimum": 1.0,
+            "title": "Max Pairs",
+            "type": "integer"
+          },
+          "min_score": {
+            "description": "Required minimum cosine similarity in `[0.0, 1.0]` for a pair to be returned. Qumind has no server default because cosine scores are not comparable across embedding models",
+            "examples": [
+              0.85
+            ],
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Min Score",
+            "type": "number"
+          },
+          "texts": {
+            "description": "Texts to embed and compare. At most `QUMIND_SIMILARITY__MAX_TEXTS` (default 200) items, each at most `QUMIND_SIMILARITY__MAX_TEXT_CHARS` (default 2000) characters and at most `QUMIND_SIMILARITY__MAX_TOTAL_CHARS` (default 100000) characters in total. Neither stored nor logged",
+            "examples": [
+              [
+                "Photosynthesis converts light into chemical energy.",
+                "Plants use light."
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Texts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "texts",
+          "min_score"
+        ],
+        "title": "SimilarityPairsRequest",
+        "type": "object"
+      },
+      "SimilarityPairsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "embedding_model": {
+            "description": "The active embedding model used to compute scores; recalibrate `min_score` when this changes",
+            "examples": [
+              "embedder-v1"
+            ],
+            "title": "Embedding Model",
+            "type": "string"
+          },
+          "pairs": {
+            "description": "Pairs meeting `min_score`, ordered by `score` descending, then `a`, then `b`",
+            "items": {
+              "$ref": "#/components/schemas/SimilarityPairResponse"
+            },
+            "title": "Pairs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "embedding_model",
+          "pairs"
+        ],
+        "title": "SimilarityPairsResponse",
+        "type": "object"
+      },
       "StrategyName": {
         "enum": [
           "full_scope",
@@ -3852,6 +3984,170 @@
         "summary": "Retrieve chunks",
         "tags": [
           "retrieval"
+        ]
+      }
+    },
+    "/v1/namespaces/{namespace}/similarity/pairs": {
+      "post": {
+        "description": "Embeds client-supplied texts with the active embedding model and returns index pairs whose cosine similarity is at least `min_score`, sorted by score descending (tie-broken by `a`, then `b`) and capped at `max_pairs`. Synchronous: takes no `idempotency_key` and reads no stored documents or collections. Submitted text is neither stored nor logged.\n\n**Threshold ownership.** Cosine scores depend on the embedding model, so `min_score` is required with no default; use the returned `embedding_model` to detect model changes and recalibrate.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). Frozen namespaces reject similarity calls with `409 namespace_frozen`.\n\n**Side effects.** Records model usage against the namespace (`source = request`).\n\n**Errors.** `404 namespace_not_found`, `409 namespace_frozen`, `422 validation_error` (see `data.reason`), `429 rate_limited`, `503 model_unavailable` (with `Retry-After`).",
+        "operationId": "score_similarity_pairs_v1_namespaces__namespace__similarity_pairs_post",
+        "parameters": [
+          {
+            "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+            "in": "path",
+            "name": "namespace",
+            "required": true,
+            "schema": {
+              "description": "Your own identifier (unique within its parent), 1 to 255 characters. Allowed: ASCII letters, digits and `. _ : ~ -`; it must start with a letter or digit. Keys are case-sensitive (`Org` and `org` are different keys).",
+              "examples": [
+                "org-42"
+              ],
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,254}$",
+              "title": "Namespace",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimilarityPairsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityPairsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`malformed_request`: the request body is not parseable JSON"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_api_key`: the Bearer API key is missing, malformed, or revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_not_found` (no such namespace for this client app, including other client apps' namespaces and namespaces being deleted)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`namespace_frozen`: this namespace is frozen and cannot run similarity calls"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`payload_too_large`: the request body exceeds the configured limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_error`. `data.reason` is one of `too_many_texts`, `text_too_long`, `total_too_large`, `max_pairs_too_large`, `input_schema_invalid` (`data.errors` lists the malformed fields). Every `validation_error` carries `data.reason`; a body, path or query value that breaks the request schema gets `data.reason = input_schema_invalid` and lists `data.errors`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`rate_limited`: the client app exceeded its per-window request quota; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the current rate-limit window ends",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`internal_error`: unexpected server failure"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`model_unavailable`: the embedding model service is temporarily unavailable after retries; wait the number of seconds in the `Retry-After` header",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested seconds to wait before retrying",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Score pairwise text similarity",
+        "tags": [
+          "similarity"
         ]
       }
     },

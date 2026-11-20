@@ -9,9 +9,11 @@ from fastapi import APIRouter, Depends, FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
 from qumind.api.deps import require_client_app
+from qumind.api.errors import MODEL_UNAVAILABLE_RETRY_AFTER_S
 from qumind.core.auth.schemas import ClientApp
-from qumind.core.config import Env
+from qumind.core.config import Env, ModelRole
 from qumind.core.errors import ConflictError, PayloadTooLargeError, QumindError
+from qumind.core.llm.errors import ModelUnavailable
 from tests.unit.api.conftest import CLIENT_APP_ID, VALID_KEY, ClientFactory, FakeCheck
 
 LEAKY_ERROR_TEXT = "boom password=hunter2 SELECT * FROM api_key"
@@ -50,6 +52,10 @@ def add_test_routes(app: FastAPI) -> None:
     @router.get("/domain-crash")
     async def domain_crash() -> None:
         raise QumindError
+
+    @router.get("/model-down")
+    async def model_down() -> None:
+        raise ModelUnavailable(ModelRole.EMBEDDER, attempts=3)
 
     @router.get("/me")
     async def me(app_: Annotated[ClientApp, Depends(require_client_app)]) -> dict[str, str]:
@@ -132,6 +138,23 @@ async def test_unhandled_error_returns_500_internal_error(make_client: ClientFac
 
     assert resp.status_code == 500
     assert resp.json()["code"] == "internal_error"
+
+
+async def test_model_unavailable_returns_503_with_retry_after(
+    make_client: ClientFactory,
+) -> None:
+    client = await get_client(make_client, env=Env.PRODUCTION)
+
+    resp = await client.get("/model-down")
+
+    body = resp.json()
+    assert resp.status_code == 503
+    assert body["code"] == "model_unavailable"
+    assert body["message"] == "The model service is temporarily unavailable"
+    assert body["data"] == {"role": "embedder", "attempts": 3}
+    assert "system_message" not in body
+    assert resp.headers["retry-after"] == str(MODEL_UNAVAILABLE_RETRY_AFTER_S)
+    assert int(resp.headers["retry-after"]) >= 1
 
 
 async def test_unknown_route_returns_enveloped_404(make_client: ClientFactory) -> None:

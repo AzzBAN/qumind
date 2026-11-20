@@ -40,6 +40,7 @@ from tests.unit.api.conftest import (
     FakeJobs,
     FakeNamespaces,
     FakeReads,
+    FakeSimilarity,
     make_settings,
 )
 
@@ -248,6 +249,7 @@ async def client(rig: Rig) -> AsyncIterator[httpx.AsyncClient]:
             RetrievalSettings(max_collection_keys=MAX_KEYS, max_tokens=MAX_TOKENS),
             namespaces=cast(Any, FakeNamespaceLookup()),
         ),
+        similarity=FakeSimilarity(),
         pipelines=PipelineRegistry(),
     )
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
