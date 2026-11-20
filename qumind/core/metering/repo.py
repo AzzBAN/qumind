@@ -17,6 +17,7 @@ from qumind.core.metering.schemas import (
     IndexingUsage,
     JobUsage,
     JobUsageSummary,
+    RequestUsage,
     RoleUsageSummary,
     UsageSourceRef,
 )
@@ -160,4 +161,9 @@ def _source_columns(source: UsageSourceRef) -> dict[str, object]:
                 "document_id": source.document_id,
                 "document_key": source.document_key,
                 "collection_key": source.collection_key,
+            }
+        case RequestUsage():
+            return {
+                "source": UsageSource.REQUEST,
+                "request_id": source.request_id,
             }

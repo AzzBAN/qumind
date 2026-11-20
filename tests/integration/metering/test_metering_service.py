@@ -12,8 +12,9 @@ from qumind.core.config import ModelRole, ModelRoleSettings
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
 from qumind.core.metering.errors import InvalidUsageSource
+from qumind.core.metering.models import UsageSource
 from qumind.core.metering.repo import UsageRepo
-from qumind.core.metering.schemas import IndexingUsage, JobUsage
+from qumind.core.metering.schemas import IndexingUsage, JobUsage, RequestUsage
 from qumind.core.metering.service import MeteringService
 from qumind.core.usage_types import AttemptOutcome, ModelCallUsage, ModelOperation
 from tests.integration.seeding import (
@@ -282,3 +283,103 @@ async def test_app_role_update_and_delete_on_usage_fail(
         with pytest.raises(ProgrammingError):
             async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
                 await session.execute(text(sql))
+
+
+async def test_recorder_for_request_records_event(
+    app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
+) -> None:
+    ns, req_id = world["ns_a"], uuid.uuid4()
+
+    await service.recorder_for(RequestUsage(ns, req_id)).record(_usage())
+
+    async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
+        row = (await session.execute(text("SELECT * FROM usage_event"))).mappings().one()
+    assert row["source"] == UsageSource.REQUEST
+    assert row["request_id"] == req_id
+    assert row["job_id"] is None
+    assert row["job_attempt"] is None
+    assert row["document_id"] is None
+    assert row["document_key"] is None
+    assert row["collection_key"] is None
+    assert row["role"] == "generator"
+    assert row["model"] == "gen"
+    assert row["input_tokens"] == 1000
+    assert row["output_tokens"] == 500
+    assert row["duration_ms"] == 10
+    assert row["cost_micros"] == 2000  # 1000*1 + 500*2 micros per 1M tokens
+    assert row["currency"] == "USD"
+    assert row["outcome"] == "succeeded"
+    assert row["has_server_usage"] is True
+    assert row["estimated_input_tokens"] is None
+
+
+async def test_request_usage_records_failed_attempt_with_estimate(
+    app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
+) -> None:
+    ns, req_id = world["ns_a"], uuid.uuid4()
+
+    await service.recorder_for(RequestUsage(ns, req_id)).record(
+        _usage(outcome=AttemptOutcome.TIMEOUT, estimated=250)
+    )
+
+    async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
+        row = (await session.execute(text("SELECT * FROM usage_event"))).mappings().one()
+    assert row["source"] == UsageSource.REQUEST
+    assert row["request_id"] == req_id
+    assert row["outcome"] == "timeout"
+    assert row["has_server_usage"] is False
+    assert row["input_tokens"] == 0
+    assert row["output_tokens"] == 0
+    assert row["estimated_input_tokens"] == 250
+    assert row["cost_micros"] == 0
+
+
+async def test_recorder_rejects_request_source_for_other_namespace(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    source = RequestUsage(world["ns_b"], uuid.uuid4())
+    async with app_db.unit_of_work(RlsContext(namespace_id=world["ns_a"])) as session:
+        with pytest.raises(InvalidUsageSource):
+            await UsageRepo().insert(
+                session, world["ns_a"], source, _usage(), cost_micros=0, currency="USD"
+            )
+
+
+async def test_request_usage_does_not_leak_into_summarize_job_or_other_namespace(
+    app_db: Database, service: MeteringService, world: dict[str, uuid.UUID]
+) -> None:
+    ns_a, ns_b, job_a = world["ns_a"], world["ns_b"], world["job_a"]
+    req_id = uuid.uuid4()
+
+    await service.recorder_for(JobUsage(ns_a, job_a, 1)).record(_usage())
+    await service.recorder_for(RequestUsage(ns_a, req_id)).record(_usage(input_tokens=5000))
+
+    summary_job = await _summary(app_db, service, ns_a, job_a)
+    summary_req_as_job = await _summary(app_db, service, ns_a, req_id)
+    async with app_db.unit_of_work(RlsContext(namespace_id=ns_b)) as session:
+        seen_by_other_ns = (await session.execute(text("SELECT request_id FROM usage_event"))).all()
+
+    assert summary_job.attempts == 1
+    assert summary_job.input_tokens == 1000
+    assert summary_req_as_job.attempts == 0
+    assert summary_req_as_job.by_role == ()
+    assert seen_by_other_ns == []
+
+
+async def test_purging_namespace_drops_request_usage_with_warning_and_does_not_raise(
+    app_db: Database,
+    service: MeteringService,
+    world: dict[str, uuid.UUID],
+    migrated_db: DbUrls,
+) -> None:
+    ns, req_id = world["ns_a"], uuid.uuid4()
+    async with owner_engine(migrated_db) as eng:
+        await set_namespace_status(eng, world["app"], ns, "purging")
+
+    with capture_logs() as logs:
+        await service.recorder_for(RequestUsage(ns, req_id)).record(_usage())
+
+    assert any(e["event"] == "usage_dropped_namespace_purging" for e in logs)
+    async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
+        count = (await session.execute(text("SELECT count(*) FROM usage_event"))).scalar_one()
+    assert count == 0

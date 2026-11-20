@@ -1,9 +1,10 @@
-"""``usage_event`` ledger row (spec §6.3, D20, D22; see migration 0003).
+"""``usage_event`` ledger row (spec §6.3, D20, D22, D36; see migrations 0003, 0008, 0010).
 
 One row per model call. ``document_id`` deliberately has no foreign key, so the ledger
 survives document deletes; ``job_id`` has a composite ``(namespace_id, job_id)`` FK to
-``job`` (migration 0008, ``ON DELETE RESTRICT``). Cost is an integer
-(``cost_micros``), never a float or numeric.
+``job`` (migration 0008, ``ON DELETE RESTRICT``); ``request_id`` correlates synchronous
+model calls (migration 0010, no FK). Cost is an integer (``cost_micros``), never a float
+or numeric.
 
 ``namespace_id`` is ON DELETE RESTRICT: purge (spec §6.13) deletes usage rows explicitly
 first (privileged role, ``app.namespace_id`` set, since FORCE RLS applies to the owner too);
@@ -38,6 +39,7 @@ from qumind.core.usage_types import AttemptOutcome
 class UsageSource(StrEnum):
     JOB = "job"
     INDEXING = "indexing"
+    REQUEST = "request"
 
 
 class _UsageSourceType(TypeDecorator[UsageSource]):
@@ -72,12 +74,17 @@ _OUTCOME_VALUES = ", ".join(f"'{o.value}'" for o in AttemptOutcome)
 class UsageEvent(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "usage_event"
     __table_args__ = (
-        CheckConstraint("source IN ('job', 'indexing')", name="source_valid"),
+        CheckConstraint("source IN ('job', 'indexing', 'request')", name="source_valid"),
         CheckConstraint(
             "(source = 'job' AND job_id IS NOT NULL AND job_attempt IS NOT NULL"
-            " AND document_id IS NULL AND document_key IS NULL AND collection_key IS NULL)"
+            " AND document_id IS NULL AND document_key IS NULL AND collection_key IS NULL"
+            " AND request_id IS NULL)"
             " OR (source = 'indexing' AND document_id IS NOT NULL AND document_key IS NOT NULL"
-            " AND collection_key IS NOT NULL AND job_id IS NULL AND job_attempt IS NULL)",
+            " AND collection_key IS NOT NULL AND job_id IS NULL AND job_attempt IS NULL"
+            " AND request_id IS NULL)"
+            " OR (source = 'request' AND request_id IS NOT NULL"
+            " AND job_id IS NULL AND job_attempt IS NULL"
+            " AND document_id IS NULL AND document_key IS NULL AND collection_key IS NULL)",
             name="source_columns_match",
         ),
         CheckConstraint(
@@ -108,6 +115,7 @@ class UsageEvent(UUIDPrimaryKeyMixin, Base):
         ),
         Index("ix_usage_event_namespace_id_job_id", "namespace_id", "job_id"),
         Index("ix_usage_event_namespace_id_document_id", "namespace_id", "document_id"),
+        Index("ix_usage_event_namespace_id_request_id", "namespace_id", "request_id"),
     )
 
     namespace_id: Mapped[uuid.UUID] = mapped_column(
@@ -124,6 +132,8 @@ class UsageEvent(UUIDPrimaryKeyMixin, Base):
     document_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     document_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     collection_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Per-call correlation id for synchronous model calls (migration 0010, D36).
+    request_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     role: Mapped[str] = mapped_column(Text, nullable=False)
     model: Mapped[str] = mapped_column(Text, nullable=False)
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False)

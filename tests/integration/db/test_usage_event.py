@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
+from qumind.core.metering.models import UsageSource
 from qumind.core.usage_types import AttemptOutcome
 from tests.integration.seeding import owner_engine, seed_client_app, seed_job, seed_namespace
 from tests.support.postgres import DbUrls, downgrade_base, upgrade_head
@@ -18,10 +19,10 @@ pytestmark = pytest.mark.integration
 
 INSERT = text(
     "INSERT INTO usage_event (namespace_id, source, job_id, job_attempt, document_id, "
-    "document_key, collection_key, role, model, input_tokens, output_tokens, duration_ms, "
-    "cost_micros, currency, outcome, has_server_usage, estimated_input_tokens) "
+    "document_key, collection_key, request_id, role, model, input_tokens, output_tokens, "
+    "duration_ms, cost_micros, currency, outcome, has_server_usage, estimated_input_tokens) "
     "VALUES (:ns, :source, :job_id, :job_attempt, :document_id, "
-    ":document_key, :collection_key, 'generator', 'm', 1, 2, 3, 4, 'USD', "
+    ":document_key, :collection_key, :request_id, 'generator', 'm', 1, 2, 3, 4, 'USD', "
     ":outcome, :has_server_usage, :estimated_input_tokens)"
 )
 
@@ -35,6 +36,7 @@ def _job_row(ns: uuid.UUID, default_job_id: uuid.UUID, **over: Any) -> dict[str,
         "document_id": None,
         "document_key": None,
         "collection_key": None,
+        "request_id": None,
         "outcome": "succeeded",
         "has_server_usage": True,
         "estimated_input_tokens": None,
@@ -51,6 +53,24 @@ def _indexing_row(ns: uuid.UUID, **over: Any) -> dict[str, Any]:
         "document_id": uuid.uuid4(),
         "document_key": "doc",
         "collection_key": "col",
+        "request_id": None,
+        "outcome": "succeeded",
+        "has_server_usage": True,
+        "estimated_input_tokens": None,
+    }
+    return row | over
+
+
+def _request_row(ns: uuid.UUID, **over: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "ns": ns,
+        "source": "request",
+        "job_id": None,
+        "job_attempt": None,
+        "document_id": None,
+        "document_key": None,
+        "collection_key": None,
+        "request_id": uuid.uuid4(),
         "outcome": "succeeded",
         "has_server_usage": True,
         "estimated_input_tokens": None,
@@ -374,3 +394,85 @@ async def test_missing_required_attempt_columns_rejected(
 
     with pytest.raises(IntegrityError):
         await _insert(app_db, ns, _job_row(ns, world["job_a"], **{column: None}))
+
+
+async def test_existing_sources_still_valid(
+    app_db: Database, world: dict[str, uuid.UUID], migrated_db: DbUrls
+) -> None:
+    ns = world["ns_a"]
+    await _insert(app_db, ns, _job_row(ns, world["job_a"]))
+    await _insert(app_db, ns, _indexing_row(ns))
+
+    async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
+        sources = (
+            (await session.execute(text("SELECT source FROM usage_event ORDER BY source")))
+            .scalars()
+            .all()
+        )
+    assert sources == ["indexing", "job"]
+
+    query = text(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+        "WHERE conname = 'ck_usage_event_source_valid'"
+    )
+    async with owner_engine(migrated_db) as eng, eng.connect() as conn:
+        definition = (await conn.execute(query)).scalar_one()
+    assert set(re.findall(r"'([a-z_]+)'", definition)) == {s.value for s in UsageSource}
+
+
+async def test_request_source_requires_request_id_and_no_job_or_document(
+    app_db: Database, world: dict[str, uuid.UUID]
+) -> None:
+    ns = world["ns_a"]
+    req_id = uuid.uuid4()
+    await _insert(app_db, ns, _request_row(ns, request_id=req_id))
+
+    async with app_db.unit_of_work(RlsContext(namespace_id=ns)) as session:
+        stored = (
+            await session.execute(
+                text(
+                    "SELECT source, request_id, job_id, job_attempt, "
+                    "document_id, document_key, collection_key "
+                    "FROM usage_event WHERE request_id = :req_id"
+                ),
+                {"req_id": req_id},
+            )
+        ).one()
+    assert tuple(stored) == ("request", req_id, None, None, None, None, None)
+
+    invalid_rows: list[dict[str, Any]] = [
+        _request_row(ns, request_id=None),
+        _request_row(ns, job_id=world["job_a"]),
+        _request_row(ns, job_attempt=1),
+        _request_row(ns, document_id=uuid.uuid4()),
+        _request_row(ns, document_key="doc"),
+        _request_row(ns, collection_key="col"),
+        _job_row(ns, world["job_a"], request_id=uuid.uuid4()),
+        _indexing_row(ns, request_id=uuid.uuid4()),
+    ]
+    for bad_row in invalid_rows:
+        with pytest.raises(IntegrityError, match="ck_usage_event_source_columns_match"):
+            await _insert(app_db, ns, bad_row)
+
+
+async def test_usage_event_request_isolation(app_db: Database, world: dict[str, uuid.UUID]) -> None:
+    req_a = uuid.uuid4()
+    req_b = uuid.uuid4()
+    await _insert(app_db, world["ns_a"], _request_row(world["ns_a"], request_id=req_a))
+    await _insert(app_db, world["ns_b"], _request_row(world["ns_b"], request_id=req_b))
+
+    select_ids = text("SELECT request_id FROM usage_event WHERE source = 'request'")
+    async with app_db.unit_of_work(RlsContext(namespace_id=world["ns_a"])) as session:
+        seen_a = (await session.execute(select_ids)).scalars().all()
+    async with app_db.unit_of_work(RlsContext(namespace_id=world["ns_b"])) as session:
+        seen_b = (await session.execute(select_ids)).scalars().all()
+    async with app_db.engine.connect() as conn:
+        seen_unset = (await conn.execute(select_ids)).scalars().all()
+
+    assert seen_a == [req_a]
+    assert seen_b == [req_b]
+    assert seen_unset == []
+
+    # Namespace A cannot insert a request usage row belonging to namespace B.
+    with pytest.raises(DBAPIError):
+        await _insert(app_db, world["ns_a"], _request_row(world["ns_b"]))
