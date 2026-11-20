@@ -14,23 +14,22 @@ transient model failure surfaces as ``ModelUnavailable`` (never an exception gro
 job runner retries the attempt.
 """
 
-import asyncio
 import uuid
 from collections.abc import Mapping, Sequence
+from functools import partial
 from typing import Final
 
 from qumind.core.grounding.errors import ClaimInvalid, ClaimRule
 from qumind.core.grounding.schemas import ClaimVerdict, Evidence
 from qumind.core.grounding.service import GroundingVerifier, sanitize_claim
+from qumind.core.jobs.concurrency import gather_bounded
 from qumind.core.jobs.errors import (
     ChunksNotFound,
     ChunksUnavailable,
     CollectionKeysNotFound,
     InvalidJobInput,
-    JobCancelled,
 )
 from qumind.core.jobs.pipeline import PipelineContext, PipelineRegistration
-from qumind.core.llm.errors import ModelUnavailable
 from qumind.core.retrieval.schemas import ChunksByIds, RetrievalScope, RetrievedChunk
 from qumind.pipelines.grounding_check.config import GroundingCheckSettings
 from qumind.pipelines.grounding_check.schemas import (
@@ -48,9 +47,6 @@ TOO_MANY_COLLECTION_KEYS_REASON: Final = "too_many_collection_keys"
 DUPLICATE_ITEM_KEY_REASON: Final = "duplicate_item_key"
 TOO_MANY_CHUNKS_REASON: Final = "too_many_chunks"
 CONTEXT_TOO_LARGE_REASON: Final = "context_too_large"
-
-# Surfaced first when several items fail at once: a purge, then a retryable model failure.
-_ERROR_PRIORITY: Final = (JobCancelled, ModelUnavailable)
 
 
 def build_registration(
@@ -121,25 +117,16 @@ class _GroundingCheck:
         claims: Sequence[str],
         chunks: Mapping[uuid.UUID, RetrievedChunk],
     ) -> list[ClaimVerdict]:
-        slots = asyncio.Semaphore(self._settings.item_concurrency)
 
         async def verify(item: GroundingCheckItem, claim: str) -> ClaimVerdict:
-            async with slots:
-                await ctx.checkpoint()
-                evidence = [Evidence(i, chunks[i].text) for i in item.chunk_ids]
-                return await self._verifier.verify(
-                    ctx.gateway, claim, evidence, recorder=ctx.recorder
-                )
+            await ctx.checkpoint()
+            evidence = [Evidence(i, chunks[i].text) for i in item.chunk_ids]
+            return await self._verifier.verify(ctx.gateway, claim, evidence, recorder=ctx.recorder)
 
-        try:
-            async with asyncio.TaskGroup() as group:
-                tasks = [
-                    group.create_task(verify(item, claim))
-                    for item, claim in zip(items, claims, strict=True)
-                ]
-        except ExceptionGroup as failed:
-            raise _surfaced(failed) from failed
-        return [task.result() for task in tasks]
+        return await gather_bounded(
+            self._settings.item_concurrency,
+            [partial(verify, item, claim) for item, claim in zip(items, claims, strict=True)],
+        )
 
 
 REGISTRATION: Final = build_registration(GroundingCheckSettings())
@@ -215,20 +202,3 @@ def _check_context(
                 tokens=tokens,
                 max_source_tokens_per_item=limit,
             )
-
-
-def _surfaced(failed: ExceptionGroup[Exception]) -> Exception:
-    """The one error the job runner should see from a failed batch of items."""
-    leaves: list[Exception] = []
-    pending: list[Exception] = [failed]
-    while pending:
-        error = pending.pop(0)
-        if isinstance(error, ExceptionGroup):
-            pending[:0] = list(error.exceptions)
-        else:
-            leaves.append(error)
-    for kind in _ERROR_PRIORITY:
-        match = next((e for e in leaves if isinstance(e, kind)), None)
-        if match is not None:
-            return match
-    return leaves[0]

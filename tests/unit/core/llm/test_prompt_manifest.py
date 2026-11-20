@@ -86,3 +86,36 @@ def test_malformed_manifest_is_rejected_with_a_reason(text: str, reason: str) ->
         PromptManifest.parse(text, file=MANIFEST_FILE)
 
     assert raised.value.reason == reason
+
+
+def test_manifest_lists_the_bundles_it_includes() -> None:
+    text = "bundle: outer\nversion: 1\nprompts:\n  gen: 1\nbundles:\n  inner_check: 2\n"
+
+    manifest = PromptManifest.parse(text, file=MANIFEST_FILE)
+
+    assert dict(manifest.bundles) == {"inner_check": 2}
+    assert manifest.included_refs == ("inner_check.v2",)
+
+
+def test_manifest_without_bundles_includes_none() -> None:
+    manifest = PromptManifest.parse("bundle: s\nversion: 1\nprompts:\n  a: 1\n", file=MANIFEST_FILE)
+
+    assert manifest.included_refs == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("bundle: s\nversion: 1\nprompts:\n  a: 1\nbundles:\n", "missing_bundles"),
+        ("bundle: s\nversion: 1\nprompts:\n  a: 1\nbundles:\n  B!: 1\n", "invalid_name"),
+        ("bundle: s\nversion: 1\nprompts:\n  a: 1\nbundles:\n  b: 0\n", "invalid_version"),
+        ("bundle: s\nversion: 1\nprompts:\n  a: 1\nbundles:\n  b: 1\n  b: 2\n", "duplicate_key"),
+        ("bundle: s\nversion: 1\nprompts:\n  a: 1\nbundles: b\n", "invalid_line"),
+        ("bundle: s\nversion: 1\nprompts:\n  a: 1\nbundles:\n  s: 1\n", "includes_itself"),
+    ],
+)
+def test_malformed_bundles_section_is_rejected(text: str, reason: str) -> None:
+    with pytest.raises(PromptFileInvalid) as raised:
+        PromptManifest.parse(text, file=MANIFEST_FILE)
+
+    assert raised.value.reason == reason

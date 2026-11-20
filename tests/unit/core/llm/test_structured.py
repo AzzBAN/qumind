@@ -362,3 +362,57 @@ async def test_repair_message_caps_validator_message_length(
     repair = messages_of(chat_bodies(server)[1])[-1]["content"]
     assert "value_error" in repair
     assert "z" * MAX_ERROR_MESSAGE_CHARS not in repair
+
+
+@pytest.mark.parametrize("mode", [StructuredOutputMode.JSON_OBJECT, StructuredOutputMode.NONE])
+async def test_schema_instruction_can_go_in_the_user_turn_keeping_the_system_prompt_fixed(
+    server: FakeModelServer,
+    client: httpx.AsyncClient,
+    recorder: RecordingRecorder,
+    mode: StructuredOutputMode,
+) -> None:
+    # A schema that carries caller-supplied text must never reach the system message.
+    models = default_models(generator=role(GENERATOR_MODEL, structured_output=mode))
+    server.script(GENERATOR_MODEL, VALID_REPLY)
+    gateway = make_gateway(client, models)
+
+    await generate_structured(
+        gateway,
+        Finding,
+        MESSAGES,
+        ModelRole.GENERATOR,
+        recorder=recorder,
+        schema_placement="user",
+    )
+
+    (body,) = chat_bodies(server)
+    sent = messages_of(body)
+    schema_text = json.dumps(Finding.model_json_schema(), sort_keys=True)
+    assert sent[0] == MESSAGES[0].model_dump()
+    assert [m["role"] for m in sent] == ["system", "user"]
+    assert sent[1]["content"].startswith(MESSAGES[1].content)
+    assert schema_text in sent[1]["content"]
+
+
+async def test_user_placement_adds_a_user_turn_when_the_last_message_is_not_from_the_user(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    models = default_models(
+        generator=role(GENERATOR_MODEL, structured_output=StructuredOutputMode.NONE)
+    )
+    server.script(GENERATOR_MODEL, VALID_REPLY)
+    gateway = make_gateway(client, models)
+
+    await generate_structured(
+        gateway,
+        Finding,
+        (MESSAGES[0],),
+        ModelRole.GENERATOR,
+        recorder=recorder,
+        schema_placement="user",
+    )
+
+    (body,) = chat_bodies(server)
+    sent = messages_of(body)
+    assert [m["role"] for m in sent] == ["system", "user"]
+    assert sent[0]["content"] == SYSTEM_TEXT

@@ -1,4 +1,4 @@
-"""``grounded_generation`` input and output (spec §6.8 block 2, D35, D37; proposal §1.2).
+"""``grounded_generation`` input and output (spec §6.8 block 2, D35, D37, D42; proposal §1.2).
 
 The input schema holds static bounds only; deployment limits (tasks, chunks per task, counts,
 instruction length, schema limits, source tokens, collection keys) are
@@ -49,7 +49,13 @@ _ENV: Final = ENV_PREFIX
 ModelRoleName = Literal["generator", "verifier"]
 VerificationMode = Literal["required", "none"]
 GroundingStatus = Literal["supported", "unverified"]
-RejectionReason = Literal["schema_invalid", "uncited", "citation_outside_context", "unsupported"]
+RejectionReason = Literal[
+    "schema_invalid",
+    "uncited",
+    "citation_outside_context",
+    "unsupported",
+    "insufficient",
+]
 Key = Annotated[str, Field(min_length=1, max_length=KEY_MAX_LENGTH)]
 
 _EXAMPLE_CHUNK = "0f8e4a52-3c1d-4b8e-9a63-2d7c5e1f9b40"
@@ -217,8 +223,10 @@ class GroundedGenerationRejection(BaseModel):
     )
     reason: RejectionReason = Field(
         description="`schema_invalid`: the item does not fit the schema. `uncited`: it cites "
-        "no source. `citation_outside_context`: it cites a source outside its task. "
-        "`unsupported`: the verifier did not judge it supported",
+        "no source. `citation_outside_context`: it cites any source outside its task (including "
+        "a mix of shown and unknown labels). `unsupported`: the verifier judged it contradicted "
+        "by its cited chunks (`unsupported`). `insufficient`: the verifier judged the cited "
+        "chunks insufficient to support it (`insufficient`)",
         examples=["uncited"],
     )
 
