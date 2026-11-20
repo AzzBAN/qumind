@@ -149,6 +149,18 @@ from qumind.core.config.operations import (
     DEFAULT_REDIS_TIMEOUT_S as DEFAULT_REDIS_TIMEOUT_S,
 )
 from qumind.core.config.operations import (
+    DEFAULT_SIMILARITY_MAX_PAIRS as DEFAULT_SIMILARITY_MAX_PAIRS,
+)
+from qumind.core.config.operations import (
+    DEFAULT_SIMILARITY_MAX_TEXT_CHARS as DEFAULT_SIMILARITY_MAX_TEXT_CHARS,
+)
+from qumind.core.config.operations import (
+    DEFAULT_SIMILARITY_MAX_TEXTS as DEFAULT_SIMILARITY_MAX_TEXTS,
+)
+from qumind.core.config.operations import (
+    DEFAULT_SIMILARITY_MAX_TOTAL_CHARS as DEFAULT_SIMILARITY_MAX_TOTAL_CHARS,
+)
+from qumind.core.config.operations import (
     DEFAULT_STALE_PENDING_AGE_S as DEFAULT_STALE_PENDING_AGE_S,
 )
 from qumind.core.config.operations import (
@@ -189,6 +201,9 @@ from qumind.core.config.operations import (
 )
 from qumind.core.config.operations import (
     RetrievalSettings as RetrievalSettings,
+)
+from qumind.core.config.operations import (
+    SimilaritySettings as SimilaritySettings,
 )
 from qumind.core.config.operations import (
     SweepSettings as SweepSettings,
