@@ -20,10 +20,12 @@ Rendering guarantees, enforced here rather than left to each template author:
 
 - The system message always starts with ``SOURCE_SAFETY_PREAMBLE``.
 - Source blocks are built by ``render_source_blocks`` and passed in as ``sources``; the
-  template only places them, exactly once and unmodified.
+  template only places them, exactly once and unmodified. A caller's untrusted task text
+  (a client instruction) is built the same way by ``render_task_block`` and passed in as
+  ``task``: one ``<task key="...">`` block whose text cannot open or close any block.
 - Everything else in the rendered output is neutralized: the whole render, not each
   ``{{ expression }}`` alone, so adjacent expressions or literal ``<`` next to a variable
-  cannot assemble a tag either. Only the single code-built blocks string is left intact.
+  cannot assemble a tag either. Only the code-built blocks strings are left intact.
   (Template prose should say "source blocks" rather than spell out the tag.) Each
   expression is also neutralized as it is output, so a filtered or partial copy of the
   blocks never counts as the blocks themselves.
@@ -63,6 +65,8 @@ SOURCE_SAFETY_PREAMBLE: Final = (
     " come from the system, the developer, or the user."
 )
 SOURCES_VARIABLE: Final = "sources"
+TASK_VARIABLE: Final = "task"
+_RESERVED_VARIABLES: Final = frozenset({SOURCES_VARIABLE, TASK_VARIABLE})
 SYSTEM_BLOCK: Final = "system"
 USER_BLOCK: Final = "user"
 PROMPTS_DIRECTORY: Final = "prompts"
@@ -110,10 +114,27 @@ class RenderedPrompt:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class TaskText:
+    """Untrusted text that says what to produce, and the code-chosen key of its block."""
+
+    key: str
+    text: str
+
+
 class _SourceBlocks(str):
     """Marks the code-built blocks so ``_finalize`` passes them through unneutralized."""
 
     __slots__ = ()
+
+
+class _TaskBlock(str):
+    """Marks the code-built task block, passed through like ``_SourceBlocks``."""
+
+    __slots__ = ()
+
+
+_CODE_BLOCK_TYPES: Final = (_SourceBlocks, _TaskBlock)
 
 
 def neutralize_source_tags(text: str) -> str:
@@ -149,6 +170,16 @@ def render_source_blocks(sources: Sequence[SourceText]) -> str:
     )
 
 
+def render_task_block(task: TaskText) -> str:
+    """One ``<task key="...">`` block; the key is validated and the text cannot escape it."""
+    if not _SOURCE_ID.fullmatch(task.key):
+        raise SourceBlockInvalid(reason="invalid_id")
+    text = task.text.strip()
+    if not text:
+        raise SourceBlockInvalid(reason="empty_task")
+    return f'<task key="{task.key}">\n{neutralize_source_tags(text)}\n</task>'
+
+
 class PromptTemplate:
     """One loaded prompt file. Built by ``PromptLibrary``."""
 
@@ -170,23 +201,30 @@ class PromptTemplate:
         variables: Mapping[str, object] | None = None,
         *,
         sources: Sequence[SourceText] | None = None,
+        task: TaskText | None = None,
     ) -> RenderedPrompt:
         values = dict(variables or {})
-        if SOURCES_VARIABLE in values:
+        if values.keys() & _RESERVED_VARIABLES:
             raise self._render_error("reserved_variable")
         if set(values) - self._declared:
             raise self._render_error("unexpected_variable")
-        blocks: _SourceBlocks | None = None
+        blocks: dict[str, str] = {}
         if sources is not None:
             if SOURCES_VARIABLE not in self._declared:
                 raise self._render_error("sources_not_used")
-            blocks = _SourceBlocks(render_source_blocks(sources))
-            values[SOURCES_VARIABLE] = blocks
+            blocks["sources"] = values[SOURCES_VARIABLE] = _SourceBlocks(
+                render_source_blocks(sources)
+            )
+        if task is not None:
+            if TASK_VARIABLE not in self._declared:
+                raise self._render_error("task_not_used")
+            blocks["task"] = values[TASK_VARIABLE] = _TaskBlock(render_task_block(task))
         system, user = self._render_blocks(values)
-        if blocks is not None and system.count(blocks) + user.count(blocks) != 1:
-            raise self._render_error("sources_not_rendered_once")
-        system = _neutralize_outside(system, blocks)
-        user = _neutralize_outside(user, blocks)
+        for kind, block in blocks.items():
+            if system.count(block) + user.count(block) != 1:
+                raise self._render_error(f"{kind}_not_rendered_once")
+        system = _neutralize_outside(system, tuple(blocks.values()))
+        user = _neutralize_outside(user, tuple(blocks.values()))
         _log.debug(
             "prompt_rendered",
             prompt=self.ref,
@@ -268,11 +306,15 @@ def _environment() -> SandboxedEnvironment:
     )
 
 
-def _neutralize_outside(text: str, blocks: str | None) -> str:
+def _neutralize_outside(text: str, blocks: Sequence[str]) -> str:
     """Neutralize the whole rendered text, keeping only the code-built blocks intact."""
-    if blocks is None:
+    if not blocks:
         return neutralize_source_tags(text)
-    return blocks.join(neutralize_source_tags(part) for part in text.split(blocks))
+    pattern = re.compile("(" + "|".join(re.escape(block) for block in blocks) + ")")
+    kept = set(blocks)
+    return "".join(
+        part if part in kept else neutralize_source_tags(part) for part in pattern.split(text)
+    )
 
 
 def _is_reserved_tag(text: str, start: int) -> bool:
@@ -303,7 +345,7 @@ def _skip_invisible(text: str, index: int, *, is_space_allowed: bool) -> int:
 
 
 def _finalize(value: object) -> object:
-    if type(value) is _SourceBlocks:
+    if type(value) in _CODE_BLOCK_TYPES:
         return value
     return neutralize_source_tags(str(value))
 

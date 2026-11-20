@@ -1,0 +1,10 @@
+# Prompt bundle of the grounded_generation pipeline (plan B26). Job output records
+# "<bundle>.v<version>" as prompt_version (O34). Inline verification sends the core/grounding
+# verify prompt, so that bundle is listed too (spec D41): prompt_version covers every prompt a
+# job used. Changing a listed version means bumping this bundle and running the eval smoke suite.
+bundle: grounded_generation
+version: 1
+prompts:
+  generate: 1
+bundles:
+  grounding_check: 1

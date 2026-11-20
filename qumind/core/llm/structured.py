@@ -5,7 +5,9 @@
 - ``response_format`` follows the role's configured ``StructuredOutputMode``:
   ``json_schema`` sends the model's JSON Schema for constrained decoding; ``json_object``
   requests JSON mode; ``none`` sends no ``response_format``. In the last two modes the server
-  does not know the schema, so it is added to the system message as an instruction.
+  does not know the schema, so it is added as an instruction: to the system message by
+  default, or to the user turn (``schema_placement="user"``) when the schema carries
+  caller-supplied text that must never become part of a system prompt.
 - The reply is always validated with ``model_validate_json``; JSON is never extracted from
   surrounding text.
 - On a validation failure the bad reply and a repair message (error location, type, and
@@ -28,7 +30,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import BaseModel, ValidationError
 
@@ -47,6 +49,8 @@ MAX_ERROR_MESSAGE_CHARS: Final = 160
 TRUNCATION_MARKER: Final = "..."
 FORMAT_NAME_MAX_LENGTH: Final = 64
 ROOT_LOCATION: Final = "(root)"
+
+type SchemaPlacement = Literal["system", "user"]
 
 SCHEMA_INSTRUCTION: Final = (
     "Reply with a single JSON value only, with no other text before or after it."
@@ -83,6 +87,7 @@ async def generate_structured[T: BaseModel](
     max_tokens: int | None = None,
     temperature: float | None = None,
     seed: int | None = None,
+    schema_placement: SchemaPlacement = "system",
 ) -> T:
     """Return ``schema`` validated from the ``role``'s reply, repairing at most twice.
 
@@ -94,7 +99,7 @@ async def generate_structured[T: BaseModel](
     """
     mode = gateway.role_settings(role).structured_output
     response_format = _response_format(schema, mode)
-    conversation = _with_schema_instruction(messages, schema, mode)
+    conversation = _with_schema_instruction(messages, schema, mode, schema_placement)
     for attempt in range(1, MAX_ATTEMPTS + 1):
         completion = await gateway.chat(
             role,
@@ -145,20 +150,33 @@ def _response_format(schema: type[BaseModel], mode: StructuredOutputMode) -> Res
 
 
 def _with_schema_instruction(
-    messages: Sequence[ChatMessage], schema: type[BaseModel], mode: StructuredOutputMode
+    messages: Sequence[ChatMessage],
+    schema: type[BaseModel],
+    mode: StructuredOutputMode,
+    placement: SchemaPlacement,
 ) -> list[ChatMessage]:
     """Without constrained decoding the model must be told the schema: extend the leading
-    system message (or add one), so chat templates that allow one system turn still work.
+    system message (or add one), so chat templates that allow one system turn still work;
+    or, for ``user`` placement, extend the last user turn (or add one).
     """
     if mode is StructuredOutputMode.JSON_SCHEMA:
         return list(messages)
     instruction = SCHEMA_INSTRUCTION.format(
         schema=json.dumps(schema.model_json_schema(), sort_keys=True)
     )
+    if placement == "user":
+        return _with_user_instruction(messages, instruction)
     if messages and messages[0].role == "system":
         system = ChatMessage(role="system", content=f"{messages[0].content}\n\n{instruction}")
         return [system, *messages[1:]]
     return [ChatMessage(role="system", content=instruction), *messages]
+
+
+def _with_user_instruction(messages: Sequence[ChatMessage], instruction: str) -> list[ChatMessage]:
+    if messages and messages[-1].role == "user":
+        last = ChatMessage(role="user", content=f"{messages[-1].content}\n\n{instruction}")
+        return [*messages[:-1], last]
+    return [*messages, ChatMessage(role="user", content=instruction)]
 
 
 # --- validation errors ------------------------------------------------------------------

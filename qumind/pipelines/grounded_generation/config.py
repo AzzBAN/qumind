@@ -15,6 +15,7 @@ from pydantic import Field
 from pydantic_settings import SettingsConfigDict
 
 from qumind.core.config import PipelineSettings
+from qumind.core.grounding.service import DEFAULT_VERIFIER_MAX_OUTPUT_TOKENS
 from qumind.core.llm.client_schema import (
     DEFAULT_MAX_ARRAY_ITEMS,
     DEFAULT_MAX_DESCRIPTION_CHARS,
@@ -39,6 +40,11 @@ DEFAULT_MAX_COLLECTION_KEYS: Final = 20
 DEFAULT_MAX_CONTEXT_TOKENS: Final = 16000
 # Plan B6: stored token counts come from a heuristic counter, so budgets keep a margin.
 DEFAULT_CONTEXT_SAFETY_MARGIN_PERCENT: Final = 10
+# Reply budget per requested result (its data and citation). With the defaults, 20 results
+# take 8000 tokens: with 14400 source tokens and the prompt this fits a 32k-token model.
+DEFAULT_MAX_OUTPUT_TOKENS_PER_RESULT: Final = 400
+DEFAULT_TASK_CONCURRENCY: Final = 2
+DEFAULT_VERIFICATION_CONCURRENCY: Final = 4
 MAX_CONTEXT_SAFETY_MARGIN_PERCENT: Final = 90
 _PERCENT: Final = 100
 ENV_PREFIX: Final = "QUMIND_GROUNDED_GENERATION_"
@@ -83,6 +89,27 @@ class GroundedGenerationSettings(PipelineSettings):
         ge=0,
         le=MAX_CONTEXT_SAFETY_MARGIN_PERCENT,
         description="Share of max_context_tokens kept free for token-count error (plan B6)",
+    )
+    max_output_tokens_per_result: int = Field(
+        default=DEFAULT_MAX_OUTPUT_TOKENS_PER_RESULT,
+        ge=1,
+        description="Generator reply budget per requested result; a task's call may use this "
+        "times its count plus a fixed envelope allowance",
+    )
+    task_concurrency: int = Field(
+        default=DEFAULT_TASK_CONCURRENCY,
+        ge=1,
+        description="Tasks of one job generated at once (the role's concurrency cap still applies)",
+    )
+    verification_concurrency: int = Field(
+        default=DEFAULT_VERIFICATION_CONCURRENCY,
+        ge=1,
+        description="Results of one task verified at once (the verifier role cap still applies)",
+    )
+    verifier_max_output_tokens: int = Field(
+        default=DEFAULT_VERIFIER_MAX_OUTPUT_TOKENS,
+        ge=1,
+        description="Reply budget of one inline verifier call",
     )
     max_schema_bytes: int = Field(
         default=DEFAULT_MAX_SCHEMA_BYTES,

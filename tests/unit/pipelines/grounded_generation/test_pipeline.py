@@ -566,17 +566,9 @@ def test_registration_names_the_pipeline_and_its_schemas() -> None:
     assert REGISTRATION.output_schema is GroundedGenerationOutput
 
 
-def test_grounded_generation_stays_out_of_the_entry_points_until_run_lands() -> None:
-    # P2B-06 adds ``run`` and the entry point together, and replaces this test.
+def test_grounded_generation_stays_out_of_the_entry_points_until_p2b_10() -> None:
+    # P2B-10 adds the entry point together with required_roles (D40), and replaces this test.
     assert NAME not in PipelineRegistry.from_entry_points().names()
-
-
-async def test_run_refuses_before_any_model_call_until_generation_lands(rig: Rig) -> None:
-    with pytest.raises(QumindError) as raised:
-        await REGISTRATION.run(rig.ctx, gen_input(task("a", OCEAN_ID)))
-
-    assert raised.value.code == "pipeline_not_available"
-    assert rig.server.requests == ()
 
 
 # --- output models --------------------------------------------------------------------------
@@ -640,6 +632,7 @@ def test_result_grounding_is_supported_or_unverified_only(status: str) -> None:
         ("uncited", True),
         ("citation_outside_context", True),
         ("unsupported", True),
+        ("insufficient", True),
         ("duplicate", False),
     ],
 )
