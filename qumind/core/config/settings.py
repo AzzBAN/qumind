@@ -16,6 +16,7 @@ from qumind.core.config.operations import (
     RateLimitSettings,
     RedisClientSettings,
     RetrievalSettings,
+    SimilaritySettings,
     SweepSettings,
     TopicSettings,
 )
@@ -120,6 +121,7 @@ class Settings(BaseSettings):
     rate_limit: RateLimitSettings = Field(default_factory=RateLimitSettings)
     redis: RedisClientSettings = Field(default_factory=RedisClientSettings)
     retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
+    similarity: SimilaritySettings = Field(default_factory=SimilaritySettings)
 
     max_document_bytes: int = Field(default=DEFAULT_MAX_DOCUMENT_BYTES, ge=1)
     max_file_bytes: int = Field(

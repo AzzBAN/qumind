@@ -16,6 +16,10 @@ DEFAULT_TOPIC_MERGE_SIMILARITY = 0.85
 DEFAULT_RATE_LIMIT = 600
 DEFAULT_MAX_COLLECTION_KEYS = 20  # option B spec §1.1
 DEFAULT_MAX_RETRIEVAL_TOKENS = 32000
+DEFAULT_SIMILARITY_MAX_TEXTS = 200  # spec §6.8 block 4, option B §1.4
+DEFAULT_SIMILARITY_MAX_TEXT_CHARS = 2000
+DEFAULT_SIMILARITY_MAX_TOTAL_CHARS = 100_000
+DEFAULT_SIMILARITY_MAX_PAIRS = 1000
 DEFAULT_RATE_LIMIT_WINDOW_S = 60
 DEFAULT_REDIS_TIMEOUT_S = 1.0
 DEFAULT_ENQUEUE_TIMEOUT_S = 3.0
@@ -156,6 +160,39 @@ class RetrievalSettings(BaseModel):
         default=DEFAULT_MAX_RETRIEVAL_TOKENS,
         ge=1,
         description="Largest `token_budget` a request may ask for",
+    )
+
+
+class SimilaritySettings(BaseModel):
+    """Limits of the sync similarity route (spec §6.8 block 4, D38; option B §1.4).
+
+    Environment: ``QUMIND_SIMILARITY__<FIELD>``. ``max_texts``, ``max_text_chars``, and
+    ``max_total_chars`` apply independently to ``texts`` and (when supplied) ``against``
+    ("optional ``against`` (same limits)"). A request over any limit fails with ``422``,
+    never truncated. Embedding batch sizing is owned by ``QUMIND_MODELS__EMBEDDER__BATCH_SIZE``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_texts: int = Field(
+        default=DEFAULT_SIMILARITY_MAX_TEXTS,
+        ge=1,
+        description="Most texts per list (`texts` and `against` each)",
+    )
+    max_text_chars: int = Field(
+        default=DEFAULT_SIMILARITY_MAX_TEXT_CHARS,
+        ge=1,
+        description="Most characters allowed in one text",
+    )
+    max_total_chars: int = Field(
+        default=DEFAULT_SIMILARITY_MAX_TOTAL_CHARS,
+        ge=1,
+        description="Most total characters per list (`texts` and `against` each)",
+    )
+    max_pairs: int = Field(
+        default=DEFAULT_SIMILARITY_MAX_PAIRS,
+        ge=1,
+        description="Largest `max_pairs` a request may ask for",
     )
 
 
