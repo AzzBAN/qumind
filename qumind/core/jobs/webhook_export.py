@@ -8,12 +8,16 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Union
 
+from pydantic import Field, create_model
+
+from qumind.core.jobs.registry import PipelineRegistry
 from qumind.core.jobs.webhook_schemas import WebhookPayloadV1
 
-__all__ = ["SNAPSHOT_PATH", "build_schema", "main", "render"]
+__all__ = ["DISTRIBUTION", "SNAPSHOT_PATH", "build_schema", "main", "render"]
 
+DISTRIBUTION = "qumind-ai"
 SNAPSHOT_PATH = Path(__file__).resolve().parents[3] / "docs" / "webhooks" / "v1.json"
 _SCHEMA_ID = "https://qumind.invalid/webhooks/v1.json"  # an identifier, never fetched
 
@@ -32,8 +36,26 @@ def _open(node: Any) -> Any:  # noqa: ANN401  # recursive walk over JSON
     return node
 
 
-def build_schema() -> dict[str, Any]:
-    schema: dict[str, Any] = _open(WebhookPayloadV1.model_json_schema(mode="serialization"))
+def _schema_model(pipelines: PipelineRegistry) -> type[WebhookPayloadV1]:
+    outputs = [pipelines.get(name).output_schema for name in pipelines.names()]
+    if not outputs:
+        return WebhookPayloadV1
+    output_field = WebhookPayloadV1.model_fields["output"]
+    output_type: Any = Union[*outputs, dict[str, Any], None]
+    return create_model(
+        "WebhookPayloadV1",
+        __base__=WebhookPayloadV1,
+        __doc__=WebhookPayloadV1.__doc__,
+        output=(output_type, Field(description=output_field.description)),
+    )
+
+
+def build_schema(pipelines: PipelineRegistry | None = None) -> dict[str, Any]:
+    registry = (
+        pipelines if pipelines is not None else PipelineRegistry.from_distribution(DISTRIBUTION)
+    )
+    model = _schema_model(registry)
+    schema: dict[str, Any] = _open(model.model_json_schema(mode="serialization"))
     return {"$id": _SCHEMA_ID, **schema}
 
 

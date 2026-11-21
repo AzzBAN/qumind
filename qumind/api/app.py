@@ -143,6 +143,9 @@ def create_app(
 def build_app(settings: Settings | None = None) -> FastAPI:
     """Production wiring (``uvicorn --factory qumind.api.app:build_app``)."""
     resolved = settings or Settings()  # type: ignore[call-arg]  # values come from env
+    # Spec D40: config-only check before allocating clients or engines (no live model probe).
+    pipelines = PipelineRegistry.from_entry_points()
+    pipelines.check_required_roles(resolved.models)
     database = Database(create_app_engine(resolved))
     tracing = configure_telemetry(
         endpoint=resolved.otlp_endpoint, service_name=resolved.otel_service_name
@@ -169,7 +172,6 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     # prevalidate runs cheap checks only, but its context still carries a gateway.
     model_http = build_http_client(resolved.models)
     metering = MeteringService(database, resolved.models, resolved.cost_currency)
-    pipelines = PipelineRegistry.from_entry_points()
     model_gateway = ModelGateway.from_settings(resolved, model_http)
     embedder = Embedder.from_settings(model_gateway, resolved)
     contexts = PipelineContextFactory(

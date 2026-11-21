@@ -4,6 +4,7 @@ import sys
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from importlib.metadata import EntryPoint
 from typing import Any
 
@@ -18,8 +19,12 @@ from qumind.core.jobs.errors import (
     CollectionKeysNotFound,
     JobCancelled,
 )
+from qumind.core.jobs.models import JobStatus
 from qumind.core.jobs.pipeline import PipelineContext
 from qumind.core.jobs.registry import ENTRY_POINT_GROUP, PipelineRegistry
+from qumind.core.jobs.runner import JobRunner, RunOutcome
+from qumind.core.jobs.schemas import JobRead
+from qumind.core.jobs.tasks import RetryDelays
 from qumind.core.llm.errors import ModelUnavailable, PromptFileInvalid
 from qumind.core.llm.prompt_manifest import PromptManifest
 from qumind.core.observability import get_logger
@@ -35,6 +40,7 @@ from qumind.pipelines.grounding_check.schemas import GroundingCheckInput, Ground
 from tests.fakes.model_server import FakeModelServer, HttpError
 from tests.fakes.responders import SchemaResponder, parse_source_blocks
 from tests.fakes.verifier import VerifierResponder
+from tests.unit.core.jobs.test_job_runner import FakeLifecycle, FakeStatus
 from tests.unit.core.jobs.test_pipeline_context import FakeNamespaceStatus, FakeRetrieval
 from tests.unit.core.llm.conftest import RecordingRecorder, make_gateway, role
 
@@ -447,6 +453,66 @@ def test_entry_point_registers_grounding_check() -> None:
     registration = registry.get("grounding_check")
     assert registration.input_schema is GroundingCheckInput
     assert registration.output_schema is GroundingCheckOutput
+    assert registration.required_roles == frozenset({ModelRole.VERIFIER})
+
+
+async def test_grounding_check_unrepairable_reply_fails_whole_job(
+    server: FakeModelServer, client: httpx.AsyncClient
+) -> None:
+    # Arrange: item 1 succeeds cleanly, item 2 gets 1 invalid reply + 2 invalid repairs.
+    # D39: an unrepairable verifier reply fails the whole job with structured_output_invalid
+    # and is not retried (no partial output is returned).
+    registration = build_registration(GroundingCheckSettings(item_concurrency=1))
+    rig = make_rig(server, client)
+    server.script(
+        VERIFIER_MODEL,
+        {
+            "verdict": "supported",
+            "reason": "The passage supports it.",
+            "relied_on_source_ids": ["S1"],
+        },
+        "not json",
+        "still not json",
+        "broken again",
+    )
+    registry = PipelineRegistry()
+    registry.register(registration)
+    now = datetime(2026, 11, 20, tzinfo=UTC)
+    raw_input = job_input(SUPPORTED, UNRELATED).model_dump(mode="json")
+    job = JobRead(
+        id=JOB_ID,
+        namespace_id=NAMESPACE_ID,
+        pipeline="grounding_check",
+        idempotency_key="k-unrepairable",
+        status=JobStatus.QUEUED,
+        input=raw_input,
+        attempts=0,
+        created_at=now,
+        updated_at=now,
+    )
+    lifecycle = FakeLifecycle(job)
+    runner = JobRunner(
+        jobs=lifecycle,
+        registry=registry,
+        contexts=lambda _ns, _jid, _att: rig.ctx,
+        namespace_status=FakeStatus(purging=False),
+        max_attempts=3,
+        timeout_s=60.0,
+        retry_delays=RetryDelays(base_s=1.0, max_s=10.0, jitter=lambda _: 0.0),
+    )
+
+    # Act
+    outcome = await runner.run(NAMESPACE_ID, JOB_ID)
+
+    # Assert: failed on attempt 1 with structured_output_invalid, not retried, no partial output.
+    assert outcome is RunOutcome.FAILED
+    assert lifecycle.job.status is JobStatus.FAILED
+    assert lifecycle.job.attempts == 1
+    assert lifecycle.job.output is None
+    assert lifecycle.job.error is not None
+    assert lifecycle.job.error["code"] == "structured_output_invalid"
+    assert lifecycle.job.error["data"] == {"role": "verifier", "attempts": 3}
+    assert len(server.requests) == 4  # 1 valid item + 1 invalid + 2 repairs
 
 
 def test_prompt_bundle_mismatch_stops_registry_loading_at_startup(

@@ -9,7 +9,6 @@ import json
 import sys
 import uuid
 from collections.abc import Mapping, Sequence
-from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +25,7 @@ from qumind.core.documents.schemas import (
 )
 from qumind.core.ingestion.reads import CollectionStatusRead
 from qumind.core.jobs.operations import JobDetail
-from qumind.core.jobs.registry import ENTRY_POINT_GROUP, PipelineRegistry
+from qumind.core.jobs.registry import PipelineRegistry
 from qumind.core.jobs.retrievals import RetrievalQuery, RetrievalResult
 from qumind.core.jobs.schemas import SubmitResult
 from qumind.core.similarity.schemas import SimilarityRequest, SimilarityResult
@@ -158,12 +157,7 @@ class _Unused:
 def _own_pipelines() -> PipelineRegistry:
     """Pipelines shipped by this distribution only, so the snapshot never depends on whatever
     else is installed in the environment."""
-    own = [
-        point
-        for point in entry_points(group=ENTRY_POINT_GROUP)
-        if point.dist is not None and point.dist.name == DISTRIBUTION
-    ]
-    return PipelineRegistry.from_entry_points(own)
+    return PipelineRegistry.from_distribution(DISTRIBUTION)
 
 
 def build_openapi(pipelines: PipelineRegistry | None = None) -> dict[str, Any]:

@@ -196,6 +196,23 @@ def _request_type(registry: PipelineRegistry) -> Any:  # noqa: ANN401  # a dynam
     return Annotated[Union[tuple(variants)], Field(discriminator="pipeline")]  # noqa: UP007
 
 
+def _response_type(registry: PipelineRegistry) -> type[JobResponse]:
+    """``JobResponse`` whose ``output`` documents every registered pipeline's output schema."""
+    outputs = [registry.get(name).output_schema for name in registry.names()]
+    if not outputs:
+        return JobResponse
+    output_field = JobResponse.model_fields["output"]
+    output_type: Any = Union[*outputs, dict[str, Any], None]
+    return create_model(
+        "JobResponse",
+        __base__=JobResponse,
+        output=(
+            output_type,
+            Field(description=output_field.description, examples=output_field.examples),
+        ),
+    )
+
+
 def _public_status(value: str) -> JobStatusName:
     """``core.jobs.operations`` never returns a ``cancelled`` job, so no mapping is needed."""
     return cast("JobStatusName", value)
@@ -208,9 +225,9 @@ def _error_response(stored: dict[str, Any] | None) -> JobErrorResponse | None:
     return JobErrorResponse(code=stored["code"], message=stored["message"], data=stored.get("data"))
 
 
-def _job_response(detail: JobDetail) -> JobResponse:
+def _job_response(detail: JobDetail, model: type[JobResponse] = JobResponse) -> JobResponse:
     job = detail.job
-    return JobResponse(
+    return model(
         job_id=job.id,
         pipeline=job.pipeline,
         status=_public_status(job.status.value),
@@ -227,6 +244,7 @@ def _job_response(detail: JobDetail) -> JobResponse:
 def build_router(registry: PipelineRegistry) -> APIRouter:
     router = APIRouter(prefix="/namespaces/{namespace}/jobs", tags=["jobs"])
     request_type = _request_type(registry)
+    response_type = _response_type(registry)
     installed = ", ".join(f"`{n}`" for n in registry.names()) or "none installed"
 
     async def submit_job(
@@ -305,7 +323,7 @@ def build_router(registry: PipelineRegistry) -> APIRouter:
             "**Side effects.** None.\n\n"
             "**Errors.** `404 namespace_not_found` or `job_not_found`, `422 validation_error`."
         ),
-        response_model=JobResponse,
+        response_model=response_type,
         responses={
             400: BAD_REQUEST,
             401: UNAUTHORIZED,
@@ -321,6 +339,6 @@ def build_router(registry: PipelineRegistry) -> APIRouter:
         client_app: Annotated[ClientApp, Depends(require_client_app)],
         jobs: Annotated[JobApiOperations, Depends(get_jobs)],
     ) -> JobResponse:
-        return _job_response(await jobs.get(client_app.id, namespace, job_id))
+        return _job_response(await jobs.get(client_app.id, namespace, job_id), response_type)
 
     return router

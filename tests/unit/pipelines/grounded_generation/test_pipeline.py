@@ -566,9 +566,16 @@ def test_registration_names_the_pipeline_and_its_schemas() -> None:
     assert REGISTRATION.output_schema is GroundedGenerationOutput
 
 
-def test_grounded_generation_stays_out_of_the_entry_points_until_p2b_10() -> None:
-    # P2B-10 adds the entry point together with required_roles (D40), and replaces this test.
-    assert NAME not in PipelineRegistry.from_entry_points().names()
+def test_entry_point_registers_grounded_generation() -> None:
+    registry = PipelineRegistry.from_entry_points()
+
+    registration = registry.get(NAME)
+    assert registration.input_schema is GroundedGenerationInput
+    assert registration.output_schema is GroundedGenerationOutput
+
+
+def test_grounded_generation_declares_generator_and_verifier_roles() -> None:
+    assert REGISTRATION.required_roles == frozenset({ModelRole.GENERATOR, ModelRole.VERIFIER})
 
 
 # --- output models --------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Final
 
+from qumind.core.config import ModelRole
 from qumind.core.errors import INPUT_SCHEMA_INVALID_REASON as INPUT_SCHEMA_INVALID_REASON
 from qumind.core.errors import (
     ConfigurationError,
@@ -42,6 +43,21 @@ class PipelineLoadError(ConfigurationError):
 
     code = "pipeline_load_error"
     default_message = "A pipeline could not be loaded"
+
+
+class PipelineRoleNotConfigured(ConfigurationError):  # noqa: N818  # mirrors ModelRoleNotConfigured
+    """An installed pipeline requires a model role that is not configured (spec D40)."""
+
+    code = "pipeline_role_not_configured"
+    default_message = "An installed pipeline requires an unconfigured model role"
+
+    def __init__(self, pipeline: str, role: ModelRole) -> None:
+        self.pipeline = pipeline
+        self.role = role
+        super().__init__(
+            f"Pipeline '{pipeline}' requires model role '{role.value}', which is not configured",
+            data={"pipeline": pipeline, "role": role.value},
+        )
 
 
 class JobNotFound(NotFoundError):  # noqa: N818  # mirrors NamespaceNotFound naming

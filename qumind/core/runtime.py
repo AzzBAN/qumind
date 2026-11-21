@@ -32,6 +32,7 @@ from qumind.core.jobs.context import DbNamespaceStatus, PipelineContextFactory
 from qumind.core.jobs.handlers import TaskHandlers
 from qumind.core.jobs.operations import JobOperations
 from qumind.core.jobs.registry import PipelineRegistry
+from qumind.core.jobs.retrievals import RetrievalOperations
 from qumind.core.jobs.runner import JobRunner
 from qumind.core.jobs.service import JobService
 from qumind.core.jobs.similarity import SimilarityOperations
@@ -67,6 +68,7 @@ class WorkerRuntime:
     # Use cases the local harness (qumind-cli) drives; the worker itself only needs ``handlers``.
     documents: DocumentCommands
     jobs: JobOperations
+    retrievals: RetrievalOperations
     similarity: SimilarityOperations
 
     async def aclose(self) -> None:
@@ -81,6 +83,9 @@ def build_runtime(
     settings: Settings, queue: TaskEnqueuer, registry: PipelineRegistry | None = None
 ) -> tuple[WorkerRuntime, Embedder]:
     """Assemble the handlers. Also returns the embedder so startup can probe it."""
+    # Check installed pipelines' required roles before allocating engines or clients (spec D40).
+    pipelines = registry if registry is not None else PipelineRegistry.from_entry_points()
+    pipelines.check_required_roles(settings.models)
     # Only the purge task uses the privileged role (spec D15, D24). Built first so a missing
     # QUMIND_ADMIN_DATABASE_URL fails startup before anything else is allocated.
     admin_database = Database(create_admin_engine(settings, application_name=PURGE_APP_NAME))
@@ -127,7 +132,6 @@ def build_runtime(
         deletion=DocumentDeletion(file_store=file_store, topics=topics),
     )
     retry_delays = RetryDelays(base_s=settings.task_retry_base_s, max_s=settings.task_retry_max_s)
-    pipelines = registry or PipelineRegistry.from_entry_points()
     contexts = PipelineContextFactory(
         db=database,
         gateway=gateway,
@@ -193,6 +197,7 @@ def build_runtime(
         webhook_sender,
         documents=cleanup,
         jobs=JobOperations(database, JobCommands(jobs, queue), metering),
+        retrievals=RetrievalOperations(database, contexts, settings.retrieval),
         similarity=SimilarityOperations(
             database, SimilarityService(embedder, settings.similarity), metering
         ),

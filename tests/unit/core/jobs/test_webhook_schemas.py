@@ -1,5 +1,6 @@
 """Webhook v1 payload: validation rules and the committed JSON schema snapshot (A5)."""
 
+import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -10,6 +11,16 @@ from pydantic import ValidationError
 from qumind.core.jobs.webhook_export import SNAPSHOT_PATH, build_schema, render
 from qumind.core.jobs.webhook_schemas import WebhookPayloadV1
 from qumind.core.metering.report import JobUsageReport
+from qumind.pipelines.grounded_generation.schemas import (
+    GroundedGenerationGrounding,
+    GroundedGenerationOutput,
+    GroundedGenerationResult,
+    GroundedGenerationTaskResult,
+)
+from qumind.pipelines.grounding_check.schemas import (
+    GroundingCheckItemResult,
+    GroundingCheckOutput,
+)
 
 USAGE = JobUsageReport(
     model_calls=0,
@@ -127,3 +138,65 @@ def test_exported_schema_lets_receivers_ignore_unknown_fields() -> None:
 def test_internal_payload_construction_still_forbids_unknown_fields() -> None:
     with pytest.raises(ValidationError):
         _payload(surprise=1)
+
+
+def test_webhook_payload_for_both_pipelines_matches_snapshot() -> None:
+    snapshot = json.loads(SNAPSHOT_PATH.read_text())
+    chunk_id = uuid.UUID("0f8e4a52-3c1d-4b8e-9a63-2d7c5e1f9b40")
+    topic_id = uuid.UUID("5b1c7e2a-9d4f-4a63-8e21-7c3f0a9b6d15")
+
+    gen_output = GroundedGenerationOutput(
+        prompt_version="grounded_generation.v1",
+        tasks=(
+            GroundedGenerationTaskResult(
+                task_key="t1",
+                requested=1,
+                returned=1,
+                results=(
+                    GroundedGenerationResult(
+                        data={"statement": "Water boils at 100 degrees Celsius."},
+                        source_chunk_ids=(chunk_id,),
+                        topic_ids=(topic_id,),
+                        document_keys=("doc-1",),
+                        grounding=GroundedGenerationGrounding(status="supported"),
+                    ),
+                ),
+                rejected=(),
+            ),
+        ),
+    )
+    check_output = GroundingCheckOutput(
+        prompt_version="grounding_check.v1",
+        items=(
+            GroundingCheckItemResult(
+                item_key="i1",
+                verdict="supported",
+                reason="Supported by the source passage.",
+                relied_on_chunk_ids=(chunk_id,),
+            ),
+        ),
+    )
+
+    gen_payload = _payload(
+        pipeline="grounded_generation", output=gen_output.model_dump(mode="json")
+    )
+    check_payload = _payload(
+        pipeline="grounding_check", output=check_output.model_dump(mode="json")
+    )
+
+    # Both payloads round-trip through WebhookPayloadV1 and their output models.
+    assert set(gen_payload.model_dump(mode="json")) == set(snapshot["required"])
+    assert set(check_payload.model_dump(mode="json")) == set(snapshot["required"])
+    assert GroundedGenerationOutput.model_validate(gen_payload.output) == gen_output
+    assert GroundingCheckOutput.model_validate(check_payload.output) == check_output
+    # The committed webhook schema snapshot documents both built-in pipeline outputs.
+    defs = snapshot["$defs"]
+    assert "GroundedGenerationOutput" in defs
+    assert "GroundingCheckOutput" in defs
+    output_refs = {
+        branch["$ref"] for branch in snapshot["properties"]["output"]["anyOf"] if "$ref" in branch
+    }
+    assert output_refs == {
+        "#/$defs/GroundedGenerationOutput",
+        "#/$defs/GroundingCheckOutput",
+    }
