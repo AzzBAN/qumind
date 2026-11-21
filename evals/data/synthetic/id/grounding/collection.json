@@ -1,0 +1,110 @@
+{
+  "documents": [
+    {"key": "ekologi_laut--terumbu-karang", "file": "grounding/terumbu_karang.md", "group": "ekologi_laut", "group_order": 1},
+    {"key": "energi_bumi--energi-panas-bumi", "file": "grounding/energi_panas_bumi.md", "group": "energi_bumi", "group_order": 2},
+    {"key": "sistem_sipil--pengolahan-air", "file": "grounding/pengolahan_air.md", "group": "sistem_sipil", "group_order": 3}
+  ],
+  "concepts": [
+    {
+      "id": "coral_symbiosis",
+      "labels": ["Simbiosis polip karang", "Simbiosis zooxanthellae"],
+      "description": "Bagaimana alga fotosintetik di dalam polip karang menukar gula dengan tempat berlindung dan zat hara.",
+      "evidence": ["alga bersel tunggal mikroskopis bernama zooxanthellae", "mengubah cahaya matahari dan karbon dioksida menjadi gula"]
+    },
+    {
+      "id": "reef_calcification",
+      "labels": ["Pengapuran terumbu", "Pembentukan rangka aragonit"],
+      "description": "Karang menggabungkan ion kalsium dan bikarbonat menjadi rangka kapur kalsium karbonat.",
+      "evidence": ["bentuk kristal kalsium karbonat", "ion kalsium dan ion bikarbonat terlarut"]
+    },
+    {
+      "id": "coral_bleaching",
+      "labels": ["Pemutihan karang termal", "Pemutihan karang akibat panas"],
+      "description": "Suhu laut tinggi membuat polip mengeluarkan alga yang stres sehingga rangka putihnya tampak.",
+      "evidence": ["mengeluarkan alga tersebut dari jaringannya", "peristiwa pemutihan karang"]
+    },
+    {
+      "id": "geothermal_reservoirs",
+      "labels": ["Reservoir panas bawah permukaan", "Reservoir panas bumi tertutup"],
+      "description": "Lapisan batuan berpori yang memerangkap air panas atau uap di bawah lapisan penutup kedap air.",
+      "evidence": ["reservoir berpori yang tertutup lapisan lempung", "fluida panas bumi bertekanan ke permukaan"]
+    },
+    {
+      "id": "binary_turbines",
+      "labels": ["Turbin siklus biner", "Pembangkit panas bumi rangkaian sekunder"],
+      "description": "Penukar panas memindahkan energi termal air asin panas ke fluida organik bertitik didih rendah.",
+      "evidence": ["memakai pembangkit siklus biner", "fluida kerja organik bertitik didih rendah"]
+    },
+    {
+      "id": "geothermal_reinjection",
+      "labels": ["Injeksi ulang panas bumi", "Menjaga tekanan reservoir"],
+      "description": "Memompa kembali air asin dingin ke reservoir dalam untuk menjaga tekanan pori dan melindungi sungai.",
+      "evidence": ["sumur injeksi ulang khusus setelah panasnya dimanfaatkan", "menjaga tekanan pori bawah tanah"]
+    },
+    {
+      "id": "coagulation_settling",
+      "labels": ["Koagulasi dan pengendapan", "Flokulasi dan sedimentasi"],
+      "description": "Menambahkan ion koagulan untuk mengikat partikel tersuspensi menjadi flok yang mengendap di bak.",
+      "evidence": ["koagulan seperti aluminium sulfat", "flok padat mengendap ke dasar sebagai lumpur"]
+    },
+    {
+      "id": "rapid_sand_filtration",
+      "labels": ["Filtrasi pasir cepat", "Saringan pasir dan antrasit"],
+      "description": "Menyaring air jernih melewati pasir silika dan antrasit dengan pencucian balik berkala.",
+      "evidence": ["pasir silika tergradasi dan batu bara antrasit tumbuk", "membalik aliran memakai air pencuci bersih"]
+    },
+    {
+      "id": "membrane_desalination",
+      "labels": ["Desalinasi membran", "Desalinasi osmosis balik"],
+      "description": "Memakai tekanan tinggi pada membran osmosis balik untuk memisahkan garam terlarut dari air laut.",
+      "evidence": ["membran osmosis balik semipermeabel", "Membran osmosis balik tidak menghilangkan gas oksigen terlarut"]
+    }
+  ],
+  "passages": [
+    {
+      "id": "coral_symbiosis_p1",
+      "document_key": "ekologi_laut--terumbu-karang",
+      "text": "Polip karang berukuran kecil menampung alga bersel tunggal mikroskopis bernama zooxanthellae di dalam lapisan jaringan luarnya. Melalui fotosintesis, alga tersebut mengubah cahaya matahari dan karbon dioksida menjadi gula yang memasok sebagian besar kebutuhan energi harian polip. Sebagai timbal balik, polip karang menyediakan tempat hidup yang terlindung serta senyawa sisa metabolisme yang kaya nitrogen dan fosfor bagi alga."
+    },
+    {
+      "id": "reef_calcification_p1",
+      "document_key": "ekologi_laut--terumbu-karang",
+      "text": "Karang pembentuk terumbu membangun rangka kapur yang kaku dari aragonit, yaitu bentuk kristal kalsium karbonat. Polip menyerap ion kalsium dan ion bikarbonat terlarut dari air laut di sekitarnya lalu menggabungkannya di dalam cairan pengapur tipis di bawah jaringan tubuhnya."
+    },
+    {
+      "id": "coral_bleaching_p1",
+      "document_key": "ekologi_laut--terumbu-karang",
+      "text": "Ketika suhu permukaan laut bertahan melampaui batas maksimum musiman setempat selama beberapa minggu berturut-turut, hubungan simbiosis karang mengalami gangguan berat. Alga zooxanthellae yang mengalami tekanan panas menghasilkan molekul oksigen reaktif yang merusak membran sel polip inangnya. Polip lalu mengeluarkan alga tersebut dari jaringannya sehingga rangka kalsium karbonat berwarna putih di bawahnya tampak terbuka dalam peristiwa pemutihan karang."
+    },
+    {
+      "id": "geothermal_reservoirs_p1",
+      "document_key": "energi_bumi--energi-panas-bumi",
+      "text": "Air hujan meresap ke bawah melalui rekahan kerak bumi, menyerap panas dari batuan dasar di sekitarnya, lalu naik ke dalam reservoir berpori yang tertutup lapisan lempung atau serpih kedap air. Sumur yang dibor menembus lapisan penutup tersebut mengalirkan fluida panas bumi bertekanan ke permukaan untuk pembangkitan listrik dan pemanasan langsung."
+    },
+    {
+      "id": "binary_turbines_p1",
+      "document_key": "energi_bumi--energi-panas-bumi",
+      "text": "Air asin panas yang dipompa dari sumur produksi melewati penukar panas untuk memindahkan energi termal ke rangkaian sekunder tertutup yang berisi fluida kerja organik bertitik didih rendah. Fluida sekunder yang menguap memutar turbin generator, mengembun kembali menjadi cairan di dalam kondensor berpendingin udara atau air, lalu mengulangi siklus tertutup itu secara berkesinambungan."
+    },
+    {
+      "id": "geothermal_reinjection_p1",
+      "document_key": "energi_bumi--energi-panas-bumi",
+      "text": "Fasilitas panas bumi modern memompa kembali air asin yang telah mendingin ke dalam reservoir dalam melalui sumur injeksi ulang khusus setelah panasnya dimanfaatkan. Pengembalian fluida terpakai menjaga tekanan pori bawah tanah, memperlambat penurunan suhu alami di zona produksi, dan mencegah air asin kaya mineral masuk ke aliran sungai permukaan."
+    },
+    {
+      "id": "coagulation_settling_p1",
+      "document_key": "sistem_sipil--pengolahan-air",
+      "text": "Ion koagulan bermuatan positif menetralkan muatan permukaan negatif pada partikel lempung dan bahan organik tersuspensi, sehingga partikel halus saling bertumbukan dan menyatu menjadi gumpalan lebih berat yang disebut flok. Pengadukan lambat dengan dayung mendorong pertumbuhan flok sebelum air memasuki bak sedimentasi yang tenang, tempat flok padat mengendap ke dasar sebagai lumpur."
+    },
+    {
+      "id": "rapid_sand_filtration_p1",
+      "document_key": "sistem_sipil--pengolahan-air",
+      "text": "Air jernih dari bak sedimentasi mengalir ke bawah melewati lapisan pasir silika tergradasi dan batu bara antrasit tumbuk. Partikel halus yang tersisa terperangkap di dalam ruang pori sempit di antara butiran pasir atau menempel pada permukaan butiran saat air melintasi media saring. Operator memantau kehilangan tekan di seluruh lapisan dan secara berkala membalik aliran memakai air pencuci bersih serta udara bertekanan untuk membilas padatan yang terjebak keluar dari media filter."
+    },
+    {
+      "id": "membrane_desalination_p1",
+      "document_key": "sistem_sipil--pengolahan-air",
+      "text": "Pompa bertekanan tinggi mengatasi tekanan osmotik agar molekul air menembus pori membran mikroskopis sedangkan ion natrium dan klorida tertahan di dalam air garam pekat. Membran osmosis balik tidak menghilangkan gas oksigen terlarut dari air, sehingga unit deaerasi hilir dipasang ketika ketel industri memerlukan air umpan bebas oksigen."
+    }
+  ]
+}

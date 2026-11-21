@@ -1,0 +1,136 @@
+{
+  "citation_cases": [
+    {
+      "id": "id_cit_valid_single",
+      "evidence_passage_ids": ["coral_symbiosis_p1", "reef_calcification_p1"],
+      "schema": {
+        "type": "object",
+        "properties": {"fakta": {"type": "string", "maxLength": 300}},
+        "required": ["fakta"]
+      },
+      "candidate_data": {"fakta": "Zooxanthellae mengubah cahaya matahari dan karbon dioksida menjadi gula bagi polip karang."},
+      "cited_source_ids": ["S1"],
+      "expected_outcome": "accepted",
+      "notes": "Sitasi tunggal sah ke label yang ditampilkan."
+    },
+    {
+      "id": "id_cit_valid_multi",
+      "evidence_passage_ids": ["coagulation_settling_p1", "rapid_sand_filtration_p1"],
+      "schema": {
+        "type": "object",
+        "properties": {"fakta": {"type": "string", "maxLength": 300}},
+        "required": ["fakta"]
+      },
+      "candidate_data": {"fakta": "Flok padat mengendap di bak sedimentasi sebelum partikel halus tersaring di lapisan pasir."},
+      "cited_source_ids": ["S1", "S2"],
+      "expected_outcome": "accepted",
+      "notes": "Sitasi ganda sah ke dua label yang ditampilkan."
+    },
+    {
+      "id": "id_cit_uncited",
+      "evidence_passage_ids": ["geothermal_reservoirs_p1"],
+      "schema": {
+        "type": "object",
+        "properties": {"fakta": {"type": "string", "maxLength": 300}},
+        "required": ["fakta"]
+      },
+      "candidate_data": {"fakta": "Reservoir panas bumi berpori tertutup oleh lapisan lempung atau serpih kedap air."},
+      "cited_source_ids": [],
+      "expected_outcome": "rejected",
+      "expected_rejection_reason": "uncited",
+      "notes": "Butir tanpa sitasi wajib ditolak dengan alasan uncited."
+    },
+    {
+      "id": "id_cit_outside_context",
+      "evidence_passage_ids": ["binary_turbines_p1"],
+      "schema": {
+        "type": "object",
+        "properties": {"fakta": {"type": "string", "maxLength": 300}},
+        "required": ["fakta"]
+      },
+      "candidate_data": {"fakta": "Fluida kerja organik bertitik didih rendah menguap untuk memutar turbin generator."},
+      "cited_source_ids": ["S9"],
+      "expected_outcome": "rejected",
+      "expected_rejection_reason": "citation_outside_context",
+      "notes": "Merujuk label S9 padahal hanya S1 yang diberikan."
+    },
+    {
+      "id": "id_cit_mixed_unknown_label",
+      "evidence_passage_ids": ["geothermal_reinjection_p1", "binary_turbines_p1"],
+      "schema": {
+        "type": "object",
+        "properties": {"fakta": {"type": "string", "maxLength": 300}},
+        "required": ["fakta"]
+      },
+      "candidate_data": {"fakta": "Injeksi ulang menjaga tekanan pori bawah tanah setelah panas dimanfaatkan."},
+      "cited_source_ids": ["S1", "S9"],
+      "expected_outcome": "rejected",
+      "expected_rejection_reason": "citation_outside_context",
+      "notes": "Spesifikasi D42: sitasi campuran label sah dan label asing ditolak."
+    },
+    {
+      "id": "id_cit_schema_invalid",
+      "evidence_passage_ids": ["coral_bleaching_p1"],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "fakta": {"type": "string", "maxLength": 300},
+          "mekanisme": {"type": "string", "maxLength": 200}
+        },
+        "required": ["fakta", "mekanisme"]
+      },
+      "candidate_data": {"fakta": "Polip yang mengalami tekanan panas mengeluarkan alga zooxanthellae."},
+      "cited_source_ids": ["S1"],
+      "expected_outcome": "rejected",
+      "expected_rejection_reason": "schema_invalid",
+      "notes": "Bidang wajib skema tidak lengkap ditolak sebelum pemeriksaan sitasi."
+    }
+  ],
+  "generation_tasks": [
+    {
+      "id": "id_gen_coral_mechanisms",
+      "instruction": "Sebutkan satu proses biologis atau kimiawi faktual yang dijelaskan pada setiap kutipan sumber.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "proses": {"type": "string", "maxLength": 300}
+        },
+        "required": ["proses"]
+      },
+      "evidence_passage_ids": ["coral_symbiosis_p1", "reef_calcification_p1"],
+      "count": 2,
+      "verification": "required",
+      "notes": "Tugas generasi terarah pada koleksi ekologi laut."
+    },
+    {
+      "id": "id_gen_geothermal_loop",
+      "instruction": "Ringkas satu tahap operasi pengambilan energi panas bumi atau pengelolaan fluida dari kutipan sumber.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "tahap": {"type": "string", "maxLength": 300}
+        },
+        "required": ["tahap"]
+      },
+      "evidence_passage_ids": ["geothermal_reservoirs_p1", "binary_turbines_p1", "geothermal_reinjection_p1"],
+      "count": 2,
+      "verification": "required",
+      "notes": "Tugas tiga kutipan untuk menguji ketepatan pemilihan sitasi."
+    },
+    {
+      "id": "id_gen_water_clarification",
+      "instruction": "Jelaskan satu tahap pemisahan partikel pada penjernihan air berdasarkan kutipan sumber.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "tahap": {"type": "string", "maxLength": 300}
+        },
+        "required": ["tahap"]
+      },
+      "evidence_passage_ids": ["coagulation_settling_p1", "rapid_sand_filtration_p1"],
+      "count": 2,
+      "verification": "required",
+      "notes": "Tugas dua kutipan pada pengolahan air bersih."
+    }
+  ]
+}

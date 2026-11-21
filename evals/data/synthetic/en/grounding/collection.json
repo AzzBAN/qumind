@@ -1,0 +1,110 @@
+{
+  "documents": [
+    {"key": "marine_ecology--coral-reefs", "file": "grounding/coral_reefs.md", "group": "marine_ecology", "group_order": 1},
+    {"key": "earth_energy--geothermal-energy", "file": "grounding/geothermal_energy.md", "group": "earth_energy", "group_order": 2},
+    {"key": "civil_systems--water-treatment", "file": "grounding/water_treatment.md", "group": "civil_systems", "group_order": 3}
+  ],
+  "concepts": [
+    {
+      "id": "coral_symbiosis",
+      "labels": ["Coral polyp symbiosis", "Zooxanthellae symbiosis"],
+      "description": "How photosynthetic algae inside coral polyps trade sugars for shelter and nutrients.",
+      "evidence": ["single-celled algae called zooxanthellae", "convert sunlight and carbon dioxide into sugars"]
+    },
+    {
+      "id": "reef_calcification",
+      "labels": ["Reef calcification", "Aragonite skeleton building"],
+      "description": "Corals combining calcium and bicarbonate ions into calcium carbonate skeletons.",
+      "evidence": ["crystalline form of calcium carbonate", "calcium ions and bicarbonate ions"]
+    },
+    {
+      "id": "coral_bleaching",
+      "labels": ["Thermal coral bleaching", "Heat-induced coral bleaching"],
+      "description": "Elevated ocean temperatures causing polyps to expel stressed algae and expose white skeletons.",
+      "evidence": ["expels the stressed algae from its tissue", "event called coral bleaching"]
+    },
+    {
+      "id": "geothermal_reservoirs",
+      "labels": ["Subsurface heat reservoirs", "Capped geothermal reservoirs"],
+      "description": "Porous rock formations trapping heated water or steam under impermeable caprock.",
+      "evidence": ["porous reservoirs capped by impermeable clay", "pressurized geothermal fluid to the surface"]
+    },
+    {
+      "id": "binary_turbines",
+      "labels": ["Binary cycle turbines", "Secondary loop geothermal turbines"],
+      "description": "Heat exchangers transferring geothermal brine heat to a low-boiling secondary fluid.",
+      "evidence": ["binary cycle power plants", "organic working fluid that boils at a low temperature"]
+    },
+    {
+      "id": "geothermal_reinjection",
+      "labels": ["Geothermal reinjection", "Reservoir pressure maintenance"],
+      "description": "Pumping cooled brine back underground to sustain pore pressure and protect surface streams.",
+      "evidence": ["dedicated reinjection wells after heat extraction", "maintains underground pore pressure"]
+    },
+    {
+      "id": "coagulation_settling",
+      "labels": ["Coagulation and settling", "Flocculation and sedimentation"],
+      "description": "Adding coagulant ions to bind suspended particles into flocs that settle in basins.",
+      "evidence": ["coagulant such as aluminum sulfate", "dense flocs settle to the bottom as sludge"]
+    },
+    {
+      "id": "rapid_sand_filtration",
+      "labels": ["Rapid sand filtration", "Sand and anthracite filters"],
+      "description": "Filtering clarified water through graded sand and anthracite beds with periodic backwashing.",
+      "evidence": ["graded silica sand and crushed anthracite coal", "reverse the flow with clean wash water"]
+    },
+    {
+      "id": "membrane_desalination",
+      "labels": ["Membrane desalination", "Reverse osmosis desalination"],
+      "description": "Using high pressure across reverse osmosis membranes to separate dissolved salts from seawater.",
+      "evidence": ["semi-permeable reverse osmosis membranes", "Reverse osmosis membranes do not remove dissolved oxygen gas"]
+    }
+  ],
+  "passages": [
+    {
+      "id": "coral_symbiosis_p1",
+      "document_key": "marine_ecology--coral-reefs",
+      "text": "Tiny coral polyps house microscopic single-celled algae called zooxanthellae inside their outer tissue layers. Through photosynthesis, the algae convert sunlight and carbon dioxide into sugars that supply most of the polyp's daily energy. In return, the coral polyp provides the algae with a sheltered habitat and metabolic waste compounds rich in nitrogen and phosphorus."
+    },
+    {
+      "id": "reef_calcification_p1",
+      "document_key": "marine_ecology--coral-reefs",
+      "text": "Reef-building corals construct rigid limestone skeletons out of aragonite, a crystalline form of calcium carbonate. Polyps draw dissolved calcium ions and bicarbonate ions from surrounding seawater and combine them within a thin calcifying fluid beneath their tissue."
+    },
+    {
+      "id": "coral_bleaching_p1",
+      "document_key": "marine_ecology--coral-reefs",
+      "text": "When sea surface temperatures stay elevated above the local seasonal maximum for several consecutive weeks, coral symbiosis breaks down. Heat-stressed zooxanthellae generate reactive oxygen molecules that damage the host polyp's cellular membranes. The polyp expels the stressed algae from its tissue, exposing the white calcium carbonate skeleton underneath in an event called coral bleaching."
+    },
+    {
+      "id": "geothermal_reservoirs_p1",
+      "document_key": "earth_energy--geothermal-energy",
+      "text": "Rainwater percolates downward through fractures in the crust, absorbs heat from surrounding bedrock, and rises into porous reservoirs capped by impermeable clay or shale layers. Wells drilled into these capped reservoirs bring pressurized geothermal fluid to the surface for power generation and direct heating."
+    },
+    {
+      "id": "binary_turbines_p1",
+      "document_key": "earth_energy--geothermal-energy",
+      "text": "Hot brine pumped from production wells passes through a heat exchanger, transferring thermal energy to a closed secondary loop filled with an organic working fluid that boils at a low temperature. The vaporized secondary fluid spins a turbine generator, condenses back to liquid in an air-cooled or water-cooled condenser, and repeats the closed loop continuously."
+    },
+    {
+      "id": "geothermal_reinjection_p1",
+      "document_key": "earth_energy--geothermal-energy",
+      "text": "Modern geothermal facilities pump cooled brine back into the deep reservoir through dedicated reinjection wells after heat extraction. Returning spent fluid maintains underground pore pressure, slows natural temperature decline across the production zone, and prevents mineral-rich brine from entering surface streams."
+    },
+    {
+      "id": "coagulation_settling_p1",
+      "document_key": "civil_systems--water-treatment",
+      "text": "Positively charged coagulant ions neutralize the negative surface charges on suspended clay and organic particles, allowing tiny particles to collide and bind into heavier clumps called flocs. Gentle paddle mixing promotes floc growth before the water enters calm sedimentation basins, where dense flocs settle to the bottom as sludge."
+    },
+    {
+      "id": "rapid_sand_filtration_p1",
+      "document_key": "civil_systems--water-treatment",
+      "text": "Clarified water from sedimentation basins flows downward through beds of graded silica sand and crushed anthracite coal. Remaining fine particles lodge inside the narrow pore spaces between sand grains or adhere to grain surfaces as water passes through the filter bed. Operators monitor head loss across the bed and periodically reverse the flow with clean wash water and compressed air to flush trapped solids out of the filter media."
+    },
+    {
+      "id": "membrane_desalination_p1",
+      "document_key": "civil_systems--water-treatment",
+      "text": "High-pressure pumps overcome osmotic pressure so water molecules pass through microscopic membrane pores while sodium and chloride ions stay behind in concentrated brine. Reverse osmosis membranes do not remove dissolved oxygen gas from water, so downstream deaeration equipment is installed when industrial boilers require oxygen-free feedwater."
+    }
+  ]
+}

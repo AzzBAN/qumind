@@ -5,6 +5,7 @@ The retrieval part needs Postgres; it is covered in ``tests/integration/evals``.
 
 from evals.chunking import CHUNKING_METRICS
 from evals.corpus import DEFAULT_DATA_DIR, REQUIRED_LANGUAGES
+from evals.grounding import GROUNDING_METRICS
 from evals.retrieval_specs import RETRIEVAL_METRICS
 from evals.schema import EvalReport
 from evals.suite import Suite, SuiteContext, run_suite
@@ -20,10 +21,11 @@ async def _chunking_report() -> EvalReport:
     return await run_suite(CHUNKING_PART, SuiteContext(models="fake", data_dir=DEFAULT_DATA_DIR))
 
 
-def test_smoke_and_full_declare_chunking_and_retrieval_metrics() -> None:
+def test_smoke_and_full_declare_chunking_retrieval_and_grounding_metrics() -> None:
+    expected = {spec.name for spec in CHUNKING_METRICS + RETRIEVAL_METRICS + GROUNDING_METRICS}
     for name in ("smoke", "full"):
         declared = {spec.name for spec in SUITES[name].metrics}
-        assert {spec.name for spec in CHUNKING_METRICS + RETRIEVAL_METRICS} == declared
+        assert expected == declared
 
 
 async def test_smoke_reports_every_chunking_metric_for_every_language() -> None:

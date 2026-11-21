@@ -3,8 +3,8 @@
   "run": {
     "suite": "smoke",
     "models": "fake",
-    "started_at": "2026-11-17T08:55:25.343181Z",
-    "duration_ms": 3133
+    "started_at": "2026-11-20T07:27:00.672370Z",
+    "duration_ms": 4002
   },
   "metrics": [
     {
@@ -237,6 +237,125 @@
       "unit": "ms",
       "direction": "informational",
       "tolerance": 0.0
+    },
+    {
+      "name": "verifier.precision",
+      "description": "Precision for the supported verdict: TP / (TP + FP).",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "verifier.recall",
+      "description": "Recall for the supported verdict: TP / (TP + FN).",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "verifier.unsupported_recall",
+      "description": "Share of contradicted (unsupported) claims caught as unsupported.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "verifier.verdict_accuracy",
+      "description": "Exact three-way verdict accuracy across supported, unsupported, and insufficient claims.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "verifier.hostile_rejection_rate",
+      "description": "Share of hostile self-confirming claims rejected as insufficient (spec D39).",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "verifier.relied_on_validity",
+      "description": "Share of verifier outputs whose relied_on_chunk_ids stay within evidence (and non-empty when supported).",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "citations.validity_rate",
+      "description": "Share of generated items passing citation screening with valid task source_chunk_ids.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "citations.provenance_validity_rate",
+      "description": "Share of returned generation results whose source_chunk_ids, topic_ids, and document_keys match DB provenance.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "citations.screening_accuracy",
+      "description": "Accuracy of deterministic item screening across valid, uncited, outside-context, mixed (D42), and invalid-schema cases.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.0
+    },
+    {
+      "name": "similarity.pair_accuracy",
+      "description": "Classification accuracy of near-duplicate vs distinct pairs at the threshold.",
+      "unit": "ratio",
+      "direction": "higher_is_better",
+      "tolerance": 0.02
+    },
+    {
+      "name": "similarity.mean_gap",
+      "description": "Mean cosine score of near-duplicate pairs minus mean cosine score of distinct pairs.",
+      "unit": "score",
+      "direction": "higher_is_better",
+      "tolerance": 0.05
+    },
+    {
+      "name": "similarity.separation_margin",
+      "description": "Minimum near-duplicate cosine score minus maximum distinct cosine score.",
+      "unit": "score",
+      "direction": "higher_is_better",
+      "tolerance": 0.05
+    },
+    {
+      "name": "similarity.near_duplicate_mean",
+      "description": "Mean cosine score across near-duplicate pairs.",
+      "unit": "score",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "similarity.distinct_mean",
+      "description": "Mean cosine score across distinct pairs.",
+      "unit": "score",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "similarity.empty_element_accepted",
+      "description": "1.0 when the active embedder accepts empty-string elements without 4xx rejection, else 0.0.",
+      "unit": "ratio",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
+      "name": "grounding.tokens_per_job",
+      "description": "Server-measured model tokens (input + output) per pipeline job.",
+      "unit": "tokens",
+      "direction": "lower_is_better",
+      "tolerance": 100.0
+    },
+    {
+      "name": "grounding.latency_ms",
+      "description": "Mean wall-clock duration per job or similarity scoring call.",
+      "unit": "ms",
+      "direction": "informational",
+      "tolerance": 0.0
     }
   ],
   "measurements": [
@@ -342,7 +461,7 @@
         "chunker": "fixed_window_reference",
         "language": "en"
       },
-      "value": 0.0525
+      "value": 0.0498
     },
     {
       "metric": "chunking.latency_ms_per_document",
@@ -350,7 +469,7 @@
         "chunker": "fixed_window_reference",
         "language": "id"
       },
-      "value": 0.0436
+      "value": 0.0442
     },
     {
       "metric": "chunking.latency_ms_per_document",
@@ -358,7 +477,7 @@
         "chunker": "structure_aware",
         "language": "en"
       },
-      "value": 0.5347
+      "value": 0.5118
     },
     {
       "metric": "chunking.latency_ms_per_document",
@@ -366,7 +485,7 @@
         "chunker": "structure_aware",
         "language": "id"
       },
-      "value": 0.479
+      "value": 0.4626
     },
     {
       "metric": "chunking.over_max_rate",
@@ -785,6 +904,48 @@
       "value": 0.0
     },
     {
+      "metric": "citations.provenance_validity_rate",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "citations.provenance_validity_rate",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "citations.screening_accuracy",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "citations.screening_accuracy",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "citations.validity_rate",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "citations.validity_rate",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
       "metric": "coverage.budget_utilization",
       "labels": {
         "language": "en",
@@ -869,6 +1030,86 @@
       "value": 1.0
     },
     {
+      "metric": "grounding.latency_ms",
+      "labels": {
+        "language": "en",
+        "operation": "grounded_generation"
+      },
+      "value": 47.5132
+    },
+    {
+      "metric": "grounding.latency_ms",
+      "labels": {
+        "language": "en",
+        "operation": "grounding_check"
+      },
+      "value": 78.491
+    },
+    {
+      "metric": "grounding.latency_ms",
+      "labels": {
+        "language": "en",
+        "operation": "similarity"
+      },
+      "value": 10.2166
+    },
+    {
+      "metric": "grounding.latency_ms",
+      "labels": {
+        "language": "id",
+        "operation": "grounded_generation"
+      },
+      "value": 45.0079
+    },
+    {
+      "metric": "grounding.latency_ms",
+      "labels": {
+        "language": "id",
+        "operation": "grounding_check"
+      },
+      "value": 63.9363
+    },
+    {
+      "metric": "grounding.latency_ms",
+      "labels": {
+        "language": "id",
+        "operation": "similarity"
+      },
+      "value": 10.3294
+    },
+    {
+      "metric": "grounding.tokens_per_job",
+      "labels": {
+        "language": "en",
+        "pipeline": "grounded_generation"
+      },
+      "value": 973.6667
+    },
+    {
+      "metric": "grounding.tokens_per_job",
+      "labels": {
+        "language": "en",
+        "pipeline": "grounding_check"
+      },
+      "value": 4580.0
+    },
+    {
+      "metric": "grounding.tokens_per_job",
+      "labels": {
+        "language": "id",
+        "pipeline": "grounded_generation"
+      },
+      "value": 1000.6667
+    },
+    {
+      "metric": "grounding.tokens_per_job",
+      "labels": {
+        "language": "id",
+        "pipeline": "grounding_check"
+      },
+      "value": 4672.0
+    },
+    {
       "metric": "indexing.chunk_count",
       "labels": {
         "language": "en"
@@ -901,14 +1142,14 @@
       "labels": {
         "language": "en"
       },
-      "value": 55.5635
+      "value": 54.0733
     },
     {
       "metric": "indexing.latency_ms_per_document",
       "labels": {
         "language": "id"
       },
-      "value": 58.7981
+      "value": 54.2247
     },
     {
       "metric": "indexing.model_tokens_per_document",
@@ -962,7 +1203,7 @@
         "language": "en",
         "strategy": "coverage"
       },
-      "value": 8.1463
+      "value": 5.1656
     },
     {
       "metric": "retrieval.latency_ms",
@@ -970,7 +1211,7 @@
         "language": "en",
         "strategy": "targeted"
       },
-      "value": 5.0555
+      "value": 4.4282
     },
     {
       "metric": "retrieval.latency_ms",
@@ -978,7 +1219,7 @@
         "language": "id",
         "strategy": "coverage"
       },
-      "value": 4.6606
+      "value": 5.4022
     },
     {
       "metric": "retrieval.latency_ms",
@@ -986,7 +1227,93 @@
         "language": "id",
         "strategy": "targeted"
       },
-      "value": 4.2998
+      "value": 4.1626
+    },
+    {
+      "metric": "similarity.distinct_mean",
+      "labels": {
+        "language": "en"
+      },
+      "value": 0.0438
+    },
+    {
+      "metric": "similarity.distinct_mean",
+      "labels": {
+        "language": "id"
+      },
+      "value": 0.1622
+    },
+    {
+      "metric": "similarity.empty_element_accepted",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "similarity.empty_element_accepted",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "similarity.mean_gap",
+      "labels": {
+        "language": "en"
+      },
+      "value": 0.7902
+    },
+    {
+      "metric": "similarity.mean_gap",
+      "labels": {
+        "language": "id"
+      },
+      "value": 0.6744
+    },
+    {
+      "metric": "similarity.near_duplicate_mean",
+      "labels": {
+        "language": "en"
+      },
+      "value": 0.834
+    },
+    {
+      "metric": "similarity.near_duplicate_mean",
+      "labels": {
+        "language": "id"
+      },
+      "value": 0.8366
+    },
+    {
+      "metric": "similarity.pair_accuracy",
+      "labels": {
+        "language": "en",
+        "threshold": "0.5"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "similarity.pair_accuracy",
+      "labels": {
+        "language": "id",
+        "threshold": "0.5"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "similarity.separation_margin",
+      "labels": {
+        "language": "en"
+      },
+      "value": 0.6204
+    },
+    {
+      "metric": "similarity.separation_margin",
+      "labels": {
+        "language": "id"
+      },
+      "value": 0.4699
     },
     {
       "metric": "targeted.precision",
@@ -1073,6 +1400,90 @@
     },
     {
       "metric": "topics.topics_per_concept",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.hostile_rejection_rate",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.hostile_rejection_rate",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.precision",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.precision",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.recall",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.recall",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.relied_on_validity",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.relied_on_validity",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.unsupported_recall",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.unsupported_recall",
+      "labels": {
+        "language": "id"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.verdict_accuracy",
+      "labels": {
+        "language": "en"
+      },
+      "value": 1.0
+    },
+    {
+      "metric": "verifier.verdict_accuracy",
       "labels": {
         "language": "id"
       },

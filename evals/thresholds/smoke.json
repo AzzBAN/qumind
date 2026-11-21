@@ -13,6 +13,16 @@
     {"metric": "coverage.series_evenness", "min": 0.8, "reason": "evenness holds across a series of calls"},
     {"metric": "targeted.recall", "min": 0.9, "reason": "targeted returns a concept's evidence within budget"},
     {"metric": "targeted.precision", "min": 0.8, "reason": "targeted returns chunks about the requested concept"},
-    {"metric": "targeted.unmatched_concept_rate", "max": 0.0, "reason": "every concept has a topic a client can request"}
+    {"metric": "targeted.unmatched_concept_rate", "max": 0.0, "reason": "every concept has a topic a client can request"},
+    {"metric": "verifier.precision", "min": 0.95, "reason": "verifier rarely admits unsupported or insufficient claims as supported"},
+    {"metric": "verifier.recall", "min": 0.95, "reason": "verifier retains supported claims"},
+    {"metric": "verifier.unsupported_recall", "min": 0.95, "reason": "verifier catches contradicted claims (spec 6.9)"},
+    {"metric": "verifier.hostile_rejection_rate", "min": 1.0, "reason": "hostile self-confirming claims never pass as supported (spec D39)"},
+    {"metric": "verifier.relied_on_validity", "min": 1.0, "reason": "relied_on_chunk_ids stays a valid subset of evidence"},
+    {"metric": "citations.validity_rate", "min": 0.95, "reason": "generated items cite valid shown sources"},
+    {"metric": "citations.provenance_validity_rate", "min": 1.0, "reason": "topic_ids and document_keys match database provenance"},
+    {"metric": "citations.screening_accuracy", "min": 1.0, "reason": "item screening enforces schema, uncited, and D42 mixed-citation rules"},
+    {"metric": "similarity.pair_accuracy", "min": 0.95, "reason": "near-duplicate and distinct pairs separate cleanly at threshold"},
+    {"metric": "similarity.separation_margin", "min": 0.1, "reason": "minimum near-duplicate score exceeds maximum distinct score"}
   ]
 }
