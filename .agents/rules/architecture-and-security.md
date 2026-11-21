@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "qumind/**/*.py"
+globs: "**/qumind/**/*.py"
 description: "Modular monolith boundaries, product-agnostic core, namespace isolation, auth, prompt-injection defense, and security rules."
 ---
 

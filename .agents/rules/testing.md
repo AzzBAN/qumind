@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "tests/**/*.py, evals/**/*.py"
+globs: "**/tests/**/*.py, **/evals/**/*.py"
 description: "pytest layers, TDD, fakes over mocks, required isolation/idempotency/migration tests, and 80% coverage rules."
 ---
 
