@@ -197,6 +197,10 @@ services:
     profiles: ["gpu"]
     image: vllm/vllm-openai:v0.32.0
     # Model is config, not code: set QUMIND_VLLM_MODEL (must be non-empty when the gpu profile is used; vllm fails fast otherwise).
+    environment:
+      # Pass Hugging Face tokens through only when set in the shell or .env (omitted when unset).
+      HUGGING_FACE_HUB_TOKEN:
+      HF_TOKEN:
     command:
       - "--model"
       - "${QUMIND_VLLM_MODEL:-}"
@@ -204,11 +208,28 @@ services:
       - "0.0.0.0"
       - "--port"
       - "8000"
+      - "--dtype"
+      - "${QUMIND_VLLM_DTYPE:-auto}"
+      # Sized for Qumind's 32k default generator/verifier window and Qwen3-Embedding-0.6B; override for shorter native contexts.
+      - "--max-model-len"
+      - "${QUMIND_VLLM_MAX_MODEL_LEN:-32768}"
+      - "--gpu-memory-utilization"
+      - "${QUMIND_VLLM_GPU_MEMORY_UTILIZATION:-0.9}"
     ports:
       - "127.0.0.1:${QUMIND_VLLM_PORT:-8001}:8000"
     volumes:
       - vllm_models:/root/.cache/huggingface
     ipc: host
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 120s
     deploy:
       resources:
         reservations:

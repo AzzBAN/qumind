@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      run_real_model_evals:
+        description: "Run the full eval suite against self-hosted local models on a GPU runner"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -181,3 +188,27 @@ jobs:
         env:
           QUMIND_API_KEY_PEPPER: ci-compose-pepper
           QUMIND_SECRET_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+  # Optional manual run against self-hosted local models on a GPU runner (plan P2B-16, pending O1/O9).
+  # Zero impact on push/pull_request CI runs; runner environment supplies QUMIND_MODELS__*.
+  evals-real-models:
+    name: Eval full suite (local GPU models)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_real_model_evals
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --locked
+
+      # Requires Docker (ephemeral pgvector) and local QUMIND_MODELS__* on the GPU runner;
+      # see docs/runbooks/real-model-evals.md.
+      - name: Eval full suite (local models)
+        run: uv run python -m evals.run --suite full --models local --output eval-full-local.json
