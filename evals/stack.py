@@ -46,13 +46,23 @@ from qumind.core.llm.embedder import Embedder
 from qumind.core.net import AddressPolicy
 from qumind.core.runtime import WorkerRuntime, build_runtime, verify_embedding_setup
 from tests.fakes.model_server import DEFAULT_ROLE_MODELS, FakeModelServer
+from tests.fakes.verifier import VerifierResponder
 
 EVAL_CLIENT_APP_NAME = "qumind-evals"
-REQUIRED_LOCAL_ROLES = (ModelRole.EMBEDDER, ModelRole.TOPIC_EXTRACTOR)
+REQUIRED_LOCAL_ROLES = (
+    ModelRole.EMBEDDER,
+    ModelRole.TOPIC_EXTRACTOR,
+    ModelRole.GENERATOR,
+    ModelRole.VERIFIER,
+)
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal")
 _STARTUP_TIMEOUT_S = 10.0
 _POLL_S = 0.02
 _UNUSED_REDIS_URL = "redis://unused.invalid:6379/0"  # the inline queue never connects
+_PROBE_DATABASE_URLS = EvalDatabaseUrls(
+    app="postgresql+asyncpg://unused:unused@unused.invalid/unused",
+    owner="postgresql+asyncpg://unused:unused@unused.invalid/unused",
+)
 _KEY_BYTES = 32
 
 
@@ -76,7 +86,10 @@ def _wait_started(server: uvicorn.Server) -> None:
 @asynccontextmanager
 async def fake_model_server(concepts: tuple[Concept, ...]) -> AsyncIterator[str]:
     """The fake server on a free loopback port; yields its ``/v1`` base URL."""
-    app = FakeModelServer.with_default_models(topic_responder=ConceptTopicResponder(concepts)).app
+    app = FakeModelServer.with_default_models(
+        topic_responder=ConceptTopicResponder(concepts),
+        verifier_responder=VerifierResponder(),
+    ).app
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None))
     thread = threading.Thread(target=server.run, name="eval-fake-model-server", daemon=True)
     thread.start()
@@ -163,6 +176,9 @@ async def _create_client_app(settings: Settings) -> uuid.UUID:
 async def open_stack(
     models: ModelsMode, database: DatabaseProvider, concepts: tuple[Concept, ...]
 ) -> AsyncIterator[EvalStack]:
+    if models == "local":
+        # Validate configured roles before starting the ephemeral database container.
+        check_local_models(eval_settings(_PROBE_DATABASE_URLS, Path("."), None).models)
     async with AsyncExitStack() as stack:
         urls = await stack.enter_async_context(database())
         role_models = None
@@ -172,8 +188,6 @@ async def open_stack(
             )
         storage = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="qumind-evals-")))
         settings = eval_settings(urls, storage, role_models)
-        if models == "local":
-            check_local_models(settings.models)
         queue = InlineQueue(max_attempts=settings.task_max_attempts)
         runtime, embedder = build_runtime(settings, queue)
         stack.push_async_callback(runtime.aclose)

@@ -9,6 +9,12 @@ third-party document. Never add real client documents (`isolation-and-security.m
 <language>/documents/<name>.{md,txt,pdf}   # chunking corpus, parsed with qumind.core.ingestion.parsers
 <language>/retrieval/collection.json       # golden retrieval collection: documents + gold concepts
 <language>/retrieval/<name>.md             # documents only the retrieval collection uses
+<language>/grounding/collection.json       # golden grounding collection: documents + concepts + passages
+<language>/grounding/claims.json           # supported, unsupported, insufficient, and hostile claims
+<language>/grounding/citations.json        # citation screening cases + grounded_generation tasks
+<language>/grounding/similarity_pairs.json # near-duplicate and distinct text pairs
+<language>/grounding/<name>.md             # documents only the grounding collection uses
+<language>/grounding/README.md             # per-language grounding fixture provenance
 ```
 
 Every suite loads every language in `evals.corpus.REQUIRED_LANGUAGES` (`en`, `id`); a missing
@@ -54,3 +60,13 @@ carries fewer than 3 concepts (topic extraction needs at least 3 topics per docu
 Changing these files changes the baseline: re-run
 `uv run python -m evals.run --suite smoke --save-baseline` in the same change and report the
 before/after numbers.
+
+## Grounding & Similarity Fixtures (`grounding/`)
+
+Authored 2026-11-20 for P2B-12 (`evals/grounding_fixtures.py`): three synthetic markdown
+documents per language (`coral_reefs.md`, `geothermal_energy.md`, `water_treatment.md` in `en`;
+`terumbu_karang.md`, `energi_panas_bumi.md`, `pengolahan_air.md` in `id`) sharing 9 concept IDs,
+plus 9 anchored passages, 12 claim verification fixtures (including 2 hostile-claim fixtures per
+language per spec D39), 6 citation screening cases, 3 `grounded_generation` tasks, and 8
+similarity pairs (`near_duplicate` and `distinct`) per language. All content is synthetic,
+product-neutral general science/engineering knowledge; see each language's `grounding/README.md`.

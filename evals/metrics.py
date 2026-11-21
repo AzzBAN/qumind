@@ -47,6 +47,13 @@ def rate(numerator: int, denominator: int, *, empty: float) -> float:
     return numerator / denominator
 
 
+def mean(values: Sequence[float], *, empty: float = 0.0) -> float:
+    """Arithmetic mean of ``values``, or ``empty`` when empty."""
+    if not values:
+        return empty
+    return math.fsum(values) / len(values)
+
+
 def normalized_entropy(weights: Sequence[float]) -> float:
     """Shannon entropy of the weights' shares over ``ln(len(weights))``, in ``[0, 1]``.
 

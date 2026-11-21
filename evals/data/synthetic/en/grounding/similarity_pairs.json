@@ -1,0 +1,60 @@
+{
+  "pairs": [
+    {
+      "id": "en_dup_coral_photosynthesis",
+      "category": "near_duplicate",
+      "text_a": "Zooxanthellae algae convert sunlight and carbon dioxide into sugars that supply most of the coral polyp's daily energy.",
+      "text_b": "Most of the coral polyp's daily energy comes from sugars produced by zooxanthellae algae converting carbon dioxide and sunlight.",
+      "notes": "Active-to-passive reorder expressing the same fact."
+    },
+    {
+      "id": "en_dup_binary_fluid",
+      "category": "near_duplicate",
+      "text_a": "Hot geothermal brine transfers thermal energy through a heat exchanger to an organic working fluid that boils at a low temperature.",
+      "text_b": "Through a heat exchanger, hot geothermal brine transfers thermal energy to a low-boiling organic working fluid.",
+      "notes": "Clause reordering with minor phrasing compression."
+    },
+    {
+      "id": "en_dup_sand_backwash",
+      "category": "near_duplicate",
+      "text_a": "Operators monitor head loss across the sand filter bed and reverse the flow with clean wash water and compressed air to flush trapped solids.",
+      "text_b": "To flush trapped solids from the sand filter bed, operators monitor head loss and periodically reverse flow using compressed air and clean wash water.",
+      "notes": "Purpose-clause fronted paraphrase."
+    },
+    {
+      "id": "en_dup_reinjection_pressure",
+      "category": "near_duplicate",
+      "text_a": "Returning cooled brine through reinjection wells maintains underground pore pressure and keeps mineral-rich brine out of surface streams.",
+      "text_b": "Pumping cooled brine back into reinjection wells preserves underground pore pressure and prevents mineral-rich brine from reaching surface streams.",
+      "notes": "Near-duplicate with light verb substitution."
+    },
+    {
+      "id": "en_dist_coral_vs_sand",
+      "category": "distinct",
+      "text_a": "Reef-building corals construct rigid limestone skeletons out of crystalline aragonite beneath their calcifying tissue.",
+      "text_b": "Operators reverse filter flow with compressed air and clean wash water to flush trapped solids from anthracite beds.",
+      "notes": "Unrelated marine biology vs water filtration."
+    },
+    {
+      "id": "en_dist_bleaching_vs_turbine",
+      "category": "distinct",
+      "text_a": "Heat-stressed zooxanthellae release reactive oxygen molecules that damage coral polyp membranes and trigger bleaching.",
+      "text_b": "Vaporized secondary fluid spins a turbine generator before condensing back to liquid in an air-cooled condenser.",
+      "notes": "Unrelated coral bleaching vs binary power generation."
+    },
+    {
+      "id": "en_dist_coagulation_vs_reservoir",
+      "category": "distinct",
+      "text_a": "Positively charged aluminum ions neutralize negative charges on clay particles so dense flocs settle as sludge.",
+      "text_b": "Rainwater percolates through crustal fractures and rises into porous reservoirs capped by impermeable shale layers.",
+      "notes": "Unrelated flocculation vs subsurface geology."
+    },
+    {
+      "id": "en_dist_desalination_vs_symbiosis",
+      "category": "distinct",
+      "text_a": "High-pressure pumps push seawater across reverse osmosis membranes while sodium and chloride stay in concentrated brine.",
+      "text_b": "Coral polyps supply sheltered habitat and nitrogen-rich metabolic waste compounds to microscopic algae.",
+      "notes": "Unrelated desalination vs reef symbiosis."
+    }
+  ]
+}

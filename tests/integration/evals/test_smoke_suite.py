@@ -7,6 +7,7 @@ import pytest
 
 from evals.corpus import DEFAULT_DATA_DIR, REQUIRED_LANGUAGES
 from evals.database import DatabaseProvider, EvalDatabaseUrls
+from evals.grounding import GROUNDING_METRICS
 from evals.retrieval_specs import RETRIEVAL_METRICS
 from evals.run import default_baseline_path
 from evals.schema import EvalReport
@@ -46,13 +47,13 @@ async def test_smoke_suite_meets_committed_baseline_and_thresholds(migrated_db: 
     assert _gated_values(report) == _gated_values(baseline)
 
 
-async def test_smoke_suite_measures_every_retrieval_metric_in_every_language(
+async def test_smoke_suite_measures_every_retrieval_and_grounding_metric_in_every_language(
     migrated_db: DbUrls,
 ) -> None:
     report = await _smoke(migrated_db)
 
     measured = {(m.metric, m.labels["language"]) for m in report.measurements}
-    for spec in RETRIEVAL_METRICS:
+    for spec in (*RETRIEVAL_METRICS, *GROUNDING_METRICS):
         for language in REQUIRED_LANGUAGES:
             assert (spec.name, language) in measured
 

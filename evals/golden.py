@@ -37,7 +37,7 @@ class Concept(BaseModel):
     evidence: tuple[str, ...] = Field(min_length=1)
 
 
-class _DocumentEntry(BaseModel):
+class DocumentEntry(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     key: str = Field(min_length=1)
@@ -49,7 +49,7 @@ class _DocumentEntry(BaseModel):
 class _Manifest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    documents: tuple[_DocumentEntry, ...] = Field(min_length=1)
+    documents: tuple[DocumentEntry, ...] = Field(min_length=1)
     concepts: tuple[Concept, ...] = Field(min_length=1)
 
 
@@ -82,7 +82,7 @@ def _read_manifest(path: Path) -> _Manifest:
         raise EvalDataError(f"invalid golden retrieval manifest {path}: {error}") from error
 
 
-def _read_document(root: Path, entry: _DocumentEntry) -> GoldenDocument:
+def _read_document(root: Path, entry: DocumentEntry) -> GoldenDocument:
     path = (root / entry.file).resolve()
     if not path.is_relative_to(root.resolve()) or not path.is_file():
         raise EvalDataError(f"golden document {entry.file!r} is not a file under {root}")
@@ -95,13 +95,13 @@ def _read_document(root: Path, entry: _DocumentEntry) -> GoldenDocument:
     return GoldenDocument(key=entry.key, group=entry.group, text=text, upsert=upsert)
 
 
-def _check_unique(kind: str, values: list[str]) -> None:
+def check_unique(kind: str, values: list[str]) -> None:
     repeated = sorted({value for value in values if values.count(value) > 1})
     if repeated:
         raise EvalDataError(f"duplicate {kind}: {repeated}")
 
 
-def _check_groups(entries: tuple[_DocumentEntry, ...]) -> None:
+def _check_groups(entries: tuple[DocumentEntry, ...]) -> None:
     orders: dict[str, int] = {}
     for entry in entries:
         if orders.setdefault(entry.group, entry.group_order) != entry.group_order:
@@ -131,20 +131,30 @@ def _check_evidence(collection: GoldenCollection) -> None:
             raise EvalDataError(f"document {doc.key!r} carries {count} concepts (< {MIN_TOPICS})")
 
 
+def build_collection(
+    root: Path,
+    language: str,
+    documents: tuple[DocumentEntry, ...],
+    concepts: tuple[Concept, ...],
+) -> GoldenCollection:
+    """Build and validate a ``GoldenCollection`` from parsed entries under ``root``."""
+    check_unique("document keys", [entry.key for entry in documents])
+    check_unique("concept ids", [concept.id for concept in concepts])
+    _check_groups(documents)
+    collection = GoldenCollection(
+        language=language,
+        documents=tuple(_read_document(root, entry) for entry in documents),
+        concepts=concepts,
+    )
+    _check_evidence(collection)
+    return collection
+
+
 def load_collection(data_dir: Path, language: str) -> GoldenCollection:
     """Read and validate one language's golden collection (blocking file I/O)."""
     root = data_dir / language
     manifest = _read_manifest(root / MANIFEST)
-    _check_unique("document keys", [entry.key for entry in manifest.documents])
-    _check_unique("concept ids", [concept.id for concept in manifest.concepts])
-    _check_groups(manifest.documents)
-    collection = GoldenCollection(
-        language=language,
-        documents=tuple(_read_document(root, entry) for entry in manifest.documents),
-        concepts=manifest.concepts,
-    )
-    _check_evidence(collection)
-    return collection
+    return build_collection(root, language, manifest.documents, manifest.concepts)
 
 
 def load_collections(

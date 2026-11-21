@@ -48,7 +48,13 @@ from qumind.core.tenancy.commands import NamespaceCommands
 from qumind.core.topics.listing import MAX_PAGE_SIZE
 from qumind.core.topics.service import TopicService
 
-__all__ = ["RETRIEVAL_METRICS", "RetrievalPlan", "measure_retrieval"]
+__all__ = [
+    "NAMESPACE_KEY",
+    "RETRIEVAL_METRICS",
+    "RetrievalPlan",
+    "measure_retrieval",
+    "measure_retrieval_with_stack",
+]
 
 NAMESPACE_KEY = "evals"
 _MS_PER_SECOND = 1000
@@ -226,9 +232,21 @@ def _all_concepts(collections: Sequence[GoldenCollection]) -> tuple[Concept, ...
     return tuple(concept for collection in collections for concept in collection.concepts)
 
 
+async def measure_retrieval_with_stack(
+    stack: EvalStack,
+    namespace_id: uuid.UUID,
+    collections: Sequence[GoldenCollection],
+    plan: RetrievalPlan,
+) -> list[Measurement]:
+    """Run retrieval evals against an already-open ``EvalStack``."""
+    measurements: list[Measurement] = []
+    for golden in collections:
+        measurements.extend(await _measure_language(stack, namespace_id, golden, plan))
+    return measurements
+
+
 async def measure_retrieval(context: SuiteContext, plan: RetrievalPlan) -> list[Measurement]:
     collections = await asyncio.to_thread(load_collections, context.data_dir)
-    measurements: list[Measurement] = []
     try:
         async with open_stack(
             context.models, context.database, _all_concepts(collections)
@@ -236,12 +254,10 @@ async def measure_retrieval(context: SuiteContext, plan: RetrievalPlan) -> list[
             namespace = await NamespaceCommands(stack.runtime.database, queue=stack.queue).put(
                 stack.client_app_id, NAMESPACE_KEY
             )
-            for golden in collections:
-                measurements.extend(await _measure_language(stack, namespace.id, golden, plan))
+            return await measure_retrieval_with_stack(stack, namespace.id, collections, plan)
     except QumindError as error:
         raise EvalError(f"the engine rejected an eval step: {error.code}") from error
     except (SQLAlchemyError, OSError) as error:
         raise EvalError(
             f"the eval database or a model server failed: {type(error).__name__}"
         ) from error
-    return measurements

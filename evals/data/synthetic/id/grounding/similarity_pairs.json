@@ -1,0 +1,60 @@
+{
+  "pairs": [
+    {
+      "id": "id_dup_coral_photosynthesis",
+      "category": "near_duplicate",
+      "text_a": "Alga zooxanthellae mengubah cahaya matahari dan karbon dioksida menjadi gula yang memasok sebagian besar energi harian polip karang.",
+      "text_b": "Sebagian besar energi harian polip karang berasal dari gula yang dihasilkan alga zooxanthellae dari cahaya matahari dan karbon dioksida.",
+      "notes": "Parafrasa aktif ke pasif dengan makna sama."
+    },
+    {
+      "id": "id_dup_binary_fluid",
+      "category": "near_duplicate",
+      "text_a": "Air asin panas dari sumur produksi memindahkan energi termal melalui penukar panas ke fluida kerja organik bertitik didih rendah.",
+      "text_b": "Melalui penukar panas, air asin panas dari sumur produksi menyalurkan energi termal menuju fluida kerja organik bertitik didih rendah.",
+      "notes": "Pemindahan keterangan cara dengan susunan kata hampir identik."
+    },
+    {
+      "id": "id_dup_sand_backwash",
+      "category": "near_duplicate",
+      "text_a": "Operator memantau kehilangan tekan di lapisan pasir dan membalik aliran memakai air pencuci bersih serta udara bertekanan untuk membilas padatan.",
+      "text_b": "Untuk membilas padatan dari lapisan pasir, operator memantau kehilangan tekan dan secara berkala membalik aliran memakai udara bertekanan serta air pencuci bersih.",
+      "notes": "Kalimat tujuan dikedepankan."
+    },
+    {
+      "id": "id_dup_reinjection_pressure",
+      "category": "near_duplicate",
+      "text_a": "Pengembalian air asin dingin melalui sumur injeksi ulang menjaga tekanan pori bawah tanah dan mencegah air asin masuk ke sungai permukaan.",
+      "text_b": "Pemompaan kembali air asin dingin ke sumur injeksi ulang mempertahankan tekanan pori bawah tanah serta menahan air asin agar tidak memasuki sungai permukaan.",
+      "notes": "Duplikat dekat dengan variasi imbuhan verba."
+    },
+    {
+      "id": "id_dist_coral_vs_sand",
+      "category": "distinct",
+      "text_a": "Karang pembentuk terumbu membangun rangka kapur kaku dari kristal aragonit di bawah jaringan tubuhnya.",
+      "text_b": "Operator membalik aliran saringan dengan udara bertekanan dan air pencuci bersih untuk membilas padatan dari media antrasit.",
+      "notes": "Biologi terumbu karang vs penyaringan air."
+    },
+    {
+      "id": "id_dist_bleaching_vs_turbine",
+      "category": "distinct",
+      "text_a": "Zooxanthellae yang mengalami tekanan panas melepaskan oksigen reaktif yang merusak membran sel polip dan memicu pemutihan karang.",
+      "text_b": "Fluida sekunder yang menguap memutar turbin generator sebelum mengembun kembali di kondensor berpendingin udara.",
+      "notes": "Pemutihan karang vs pembangkit turbin biner."
+    },
+    {
+      "id": "id_dist_coagulation_vs_reservoir",
+      "category": "distinct",
+      "text_a": "Ion aluminium bermuatan positif menetralkan muatan negatif partikel lempung sehingga flok padat mengendap sebagai lumpur.",
+      "text_b": "Air hujan meresap melalui rekahan kerak bumi lalu naik ke reservoir berpori yang tertutup lapisan serpih kedap air.",
+      "notes": "Koagulasi air vs geologi bawah permukaan."
+    },
+    {
+      "id": "id_dist_desalination_vs_symbiosis",
+      "category": "distinct",
+      "text_a": "Pompa bertekanan tinggi menekan air laut melewati membran osmosis balik sedangkan ion natrium dan klorida tertahan di air garam.",
+      "text_b": "Polip karang menyediakan tempat hidup terlindung serta senyawa metabolisme kaya nitrogen bagi alga mikroskopis.",
+      "notes": "Desalinasi membran vs simbiosis karang."
+    }
+  ]
+}
