@@ -4,9 +4,16 @@ from importlib.metadata import EntryPoint
 
 import pytest
 
-from qumind.core.jobs.errors import DuplicatePipeline, PipelineLoadError, UnknownPipeline
+from qumind.core.config import ModelRole
+from qumind.core.jobs.errors import (
+    DuplicatePipeline,
+    PipelineLoadError,
+    PipelineRoleNotConfigured,
+    UnknownPipeline,
+)
+from qumind.core.jobs.pipeline import PipelineRegistration
 from qumind.core.jobs.registry import ENTRY_POINT_GROUP, PipelineRegistry
-from tests.fakes.echo_pipeline import ECHO_PIPELINE
+from tests.fakes.echo_pipeline import ECHO_PIPELINE, EchoInput, EchoOutput, run_echo
 
 ECHO_VALUE = "tests.fakes.echo_pipeline:ECHO_PIPELINE"
 
@@ -55,3 +62,51 @@ def test_entry_point_that_is_not_a_registration_is_rejected() -> None:
 def test_unloadable_entry_point_is_rejected() -> None:
     with pytest.raises(PipelineLoadError):
         PipelineRegistry.from_entry_points([_entry_point("echo", "no.such.module:thing")])
+
+
+def test_registry_lists_both_builtin_pipelines() -> None:
+    registry = PipelineRegistry.from_entry_points()
+
+    assert {"grounded_generation", "grounding_check"} <= set(registry.names())
+    assert PipelineRegistry.from_distribution("qumind-ai").names() == (
+        "grounded_generation",
+        "grounding_check",
+    )
+
+
+def test_check_required_roles_passes_when_every_required_role_is_configured() -> None:
+    registry = PipelineRegistry()
+    registry.register(
+        PipelineRegistration(
+            name="needs_gen",
+            input_schema=EchoInput,
+            output_schema=EchoOutput,
+            run=run_echo,
+            required_roles=frozenset({ModelRole.GENERATOR, ModelRole.VERIFIER}),
+        )
+    )
+
+    registry.check_required_roles({ModelRole.GENERATOR, ModelRole.VERIFIER, ModelRole.EMBEDDER})
+
+
+def test_check_required_roles_raises_naming_pipeline_and_missing_role() -> None:
+    registry = PipelineRegistry()
+    registry.register(
+        PipelineRegistration(
+            name="needs_verifier",
+            input_schema=EchoInput,
+            output_schema=EchoOutput,
+            run=run_echo,
+            required_roles=frozenset({ModelRole.VERIFIER}),
+        )
+    )
+
+    with pytest.raises(PipelineRoleNotConfigured) as raised:
+        registry.check_required_roles({ModelRole.GENERATOR, ModelRole.EMBEDDER})
+
+    err = raised.value
+    assert err.pipeline == "needs_verifier"
+    assert err.role is ModelRole.VERIFIER
+    assert err.data == {"pipeline": "needs_verifier", "role": "verifier"}
+    assert "needs_verifier" in err.message
+    assert "verifier" in err.message

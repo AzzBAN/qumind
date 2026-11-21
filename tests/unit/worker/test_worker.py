@@ -12,6 +12,7 @@ from qumind.core.config import ModelRole, ModelRoleSettings, PurgeSettings, Sett
 from qumind.core.db.session import Database
 from qumind.core.errors import ConfigurationError
 from qumind.core.jobs.arq_queue import json_deserializer, json_serializer
+from qumind.core.jobs.errors import PipelineRoleNotConfigured
 from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.jobs.registry import PipelineRegistry
 from qumind.core.jobs.tasks import RetryTask
@@ -188,3 +189,29 @@ async def test_runtime_does_not_expose_the_privileged_database() -> None:
 def test_worker_startup_fails_fast_without_an_admin_database_url() -> None:
     with pytest.raises(ConfigurationError, match="QUMIND_ADMIN_DATABASE_URL"):
         build_runtime(_runtime_settings(with_admin_url=False), InMemoryTaskQueue())
+
+
+@pytest.mark.parametrize(
+    ("missing_role", "expected_pipelines"),
+    [
+        (ModelRole.GENERATOR, {"grounded_generation"}),
+        (ModelRole.VERIFIER, {"grounded_generation", "grounding_check"}),
+    ],
+)
+def test_worker_refuses_start_when_pipeline_role_missing(
+    missing_role: ModelRole, expected_pipelines: set[str]
+) -> None:
+    base = _runtime_settings()
+    models = {r: cfg for r, cfg in base.models.items() if r is not missing_role}
+    settings = base.model_copy(update={"models": models})
+
+    with pytest.raises(PipelineRoleNotConfigured) as raised:
+        build_runtime(settings, InMemoryTaskQueue())
+
+    err = raised.value
+    assert isinstance(err, ConfigurationError)
+    assert err.role is missing_role
+    assert err.pipeline in expected_pipelines
+    assert err.data == {"pipeline": err.pipeline, "role": missing_role.value}
+    assert err.pipeline in err.message
+    assert missing_role.value in err.message

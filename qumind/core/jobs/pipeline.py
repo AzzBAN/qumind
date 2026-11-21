@@ -14,6 +14,7 @@ from typing import Protocol
 from pydantic import BaseModel
 from structlog.stdlib import BoundLogger
 
+from qumind.core.config import ModelRole
 from qumind.core.jobs.errors import JobCancelled
 from qumind.core.llm.gateway import ModelGateway
 from qumind.core.llm.usage import UsageRecorder
@@ -151,3 +152,4 @@ class PipelineRegistration[I: BaseModel, O: BaseModel]:
     output_schema: type[O]
     run: Callable[[PipelineContext, I], Awaitable[O]]
     prevalidate: Callable[[PipelineContext, I], Awaitable[None]] | None = None
+    required_roles: frozenset[ModelRole] = frozenset()

@@ -19,6 +19,7 @@ from collections.abc import Mapping, Sequence
 from functools import partial
 from typing import Final
 
+from qumind.core.config import ModelRole
 from qumind.core.grounding.errors import ClaimInvalid, ClaimRule
 from qumind.core.grounding.schemas import ClaimVerdict, Evidence
 from qumind.core.grounding.service import GroundingVerifier, sanitize_claim
@@ -61,6 +62,7 @@ def build_registration(
         output_schema=GroundingCheckOutput,
         run=pipeline.run,
         prevalidate=pipeline.prevalidate,
+        required_roles=frozenset({ModelRole.VERIFIER}),
     )
 
 

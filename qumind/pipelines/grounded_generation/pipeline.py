@@ -103,6 +103,7 @@ def build_registration(
         output_schema=GroundedGenerationOutput,
         run=pipeline.run,
         prevalidate=pipeline.prevalidate,
+        required_roles=frozenset({ModelRole.GENERATOR, ModelRole.VERIFIER}),
     )
 
 

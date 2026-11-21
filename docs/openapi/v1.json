@@ -700,6 +700,422 @@
         "title": "FetchFileRequest",
         "type": "object"
       },
+      "GroundedGenerationGrounding": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "description": "`supported`: the verifier judged the result entailed by its cited chunks. `unverified`: the job ran with `verification: none`",
+            "enum": [
+              "supported",
+              "unverified"
+            ],
+            "examples": [
+              "supported"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "GroundedGenerationGrounding",
+        "type": "object"
+      },
+      "GroundedGenerationInput": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "collection_keys": [
+              "handbook"
+            ],
+            "model_role": "generator",
+            "schema": {
+              "properties": {
+                "statement": {
+                  "maxLength": 300,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "statement"
+              ],
+              "type": "object"
+            },
+            "tasks": [
+              {
+                "chunk_ids": [
+                  "0f8e4a52-3c1d-4b8e-9a63-2d7c5e1f9b40"
+                ],
+                "count": 3,
+                "instruction": "Write one short statement that the sources support.",
+                "task_key": "t1"
+              }
+            ],
+            "verification": "required"
+          }
+        ],
+        "properties": {
+          "collection_keys": {
+            "description": "Keys of the collections the chunks must belong to (the allow-list). At most `QUMIND_GROUNDED_GENERATION_MAX_COLLECTION_KEYS` (default 20); an unknown key fails the whole input",
+            "examples": [
+              [
+                "handbook"
+              ]
+            ],
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Collection Keys",
+            "type": "array"
+          },
+          "model_role": {
+            "default": "generator",
+            "description": "Which configured model runs the tasks: `generator` or `verifier`. Model names stay in server configuration",
+            "enum": [
+              "generator",
+              "verifier"
+            ],
+            "examples": [
+              "generator"
+            ],
+            "title": "Model Role",
+            "type": "string"
+          },
+          "schema": {
+            "additionalProperties": true,
+            "description": "A restricted JSON Schema describing ONE result. Root `type: object`; every node names one `type` (`object`, `array`, `string`, `integer`, `number`, `boolean`); other allowed keywords: `properties`, `required`, `items`, `enum`, `const`, `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`, `title`, `description`, and `additionalProperties: false`. Size, depth and node counts are capped (`QUMIND_GROUNDED_GENERATION_MAX_SCHEMA_*`). Anything else is refused with `schema_not_allowed` and the JSON path of the first violation. Qumind adds `additionalProperties: false` to every object and keeps its own citation field outside this schema",
+            "examples": [
+              {
+                "properties": {
+                  "statement": {
+                    "maxLength": 300,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "statement"
+                ],
+                "type": "object"
+              }
+            ],
+            "title": "Schema",
+            "type": "object"
+          },
+          "tasks": {
+            "description": "Units of work, each generated from its own chunks only. At most `QUMIND_GROUNDED_GENERATION_MAX_TASKS` (default 25)",
+            "items": {
+              "$ref": "#/components/schemas/GroundedGenerationTask"
+            },
+            "minItems": 1,
+            "title": "Tasks",
+            "type": "array"
+          },
+          "verification": {
+            "default": "required",
+            "description": "`required`: each result is checked by the `verifier` against its cited chunks, and results not judged supported are rejected. `none`: results are returned with `grounding.status: unverified`",
+            "enum": [
+              "required",
+              "none"
+            ],
+            "examples": [
+              "required"
+            ],
+            "title": "Verification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection_keys",
+          "schema",
+          "tasks"
+        ],
+        "title": "GroundedGenerationInput",
+        "type": "object"
+      },
+      "GroundedGenerationJobRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "description": "Your own unique key for this request, unique across all your namespaces. Repeating the same request with the same key returns the original job instead of a new one",
+            "examples": [
+              "req-2026-11-17-001"
+            ],
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "input": {
+            "$ref": "#/components/schemas/GroundedGenerationInput",
+            "description": "Input of the `grounded_generation` pipeline"
+          },
+          "pipeline": {
+            "const": "grounded_generation",
+            "description": "Run the `grounded_generation` pipeline",
+            "examples": [
+              "grounded_generation"
+            ],
+            "title": "Pipeline",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pipeline",
+          "idempotency_key",
+          "input"
+        ],
+        "title": "GroundedGenerationJobRequest",
+        "type": "object"
+      },
+      "GroundedGenerationOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "prompt_version": {
+            "description": "Version of the Qumind-owned prompt bundle that produced the output, including the verification prompt",
+            "examples": [
+              "grounded_generation.v1"
+            ],
+            "title": "Prompt Version",
+            "type": "string"
+          },
+          "tasks": {
+            "description": "One entry per input task, in input order",
+            "items": {
+              "$ref": "#/components/schemas/GroundedGenerationTaskResult"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "prompt_version",
+          "tasks"
+        ],
+        "title": "GroundedGenerationOutput",
+        "type": "object"
+      },
+      "GroundedGenerationRejection": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "description": "Zero-based position of the item in the model's reply for this task",
+            "examples": [
+              2
+            ],
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "`schema_invalid`: the item does not fit the schema. `uncited`: it cites no source. `citation_outside_context`: it cites any source outside its task (including a mix of shown and unknown labels). `unsupported`: the verifier judged it contradicted by its cited chunks (`unsupported`). `insufficient`: the verifier judged the cited chunks insufficient to support it (`insufficient`)",
+            "enum": [
+              "schema_invalid",
+              "uncited",
+              "citation_outside_context",
+              "unsupported",
+              "insufficient"
+            ],
+            "examples": [
+              "uncited"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "reason"
+        ],
+        "title": "GroundedGenerationRejection",
+        "type": "object"
+      },
+      "GroundedGenerationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "additionalProperties": true,
+            "description": "One result; valid against the job's `schema`. Untrusted model output",
+            "examples": [
+              {
+                "statement": "Water boils at 100 degrees Celsius at sea level."
+              }
+            ],
+            "title": "Data",
+            "type": "object"
+          },
+          "document_keys": {
+            "description": "Keys of the documents the cited chunks belong to, derived by Qumind; never empty, because every result cites at least one chunk",
+            "examples": [
+              [
+                "doc-1"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Document Keys",
+            "type": "array"
+          },
+          "grounding": {
+            "$ref": "#/components/schemas/GroundedGenerationGrounding",
+            "description": "Whether the result was verified against its cited chunks"
+          },
+          "source_chunk_ids": {
+            "description": "The chunks the result cites; always a non-empty subset of its task's `chunk_ids`",
+            "examples": [
+              [
+                "0f8e4a52-3c1d-4b8e-9a63-2d7c5e1f9b40"
+              ]
+            ],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Source Chunk Ids",
+            "type": "array"
+          },
+          "topic_ids": {
+            "description": "Canonical topics linked to the cited chunks, derived by Qumind from the database (never from model output)",
+            "examples": [
+              [
+                "5b1c7e2a-9d4f-4a63-8e21-7c3f0a9b6d15"
+              ]
+            ],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Topic Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data",
+          "source_chunk_ids",
+          "topic_ids",
+          "document_keys",
+          "grounding"
+        ],
+        "title": "GroundedGenerationResult",
+        "type": "object"
+      },
+      "GroundedGenerationTask": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk_ids": {
+            "description": "The only chunks the model reads for this task (duplicates count once). At most `QUMIND_GROUNDED_GENERATION_MAX_CHUNKS_PER_TASK` (default 40), and their stored token counts within `QUMIND_GROUNDED_GENERATION_MAX_CONTEXT_TOKENS` (default 16000) less a safety margin. Each must be a currently served chunk of a listed collection, otherwise `chunk_not_found`",
+            "examples": [
+              [
+                "0f8e4a52-3c1d-4b8e-9a63-2d7c5e1f9b40"
+              ]
+            ],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Chunk Ids",
+            "type": "array"
+          },
+          "count": {
+            "description": "Results to request. At most `QUMIND_GROUNDED_GENERATION_MAX_COUNT_PER_TASK` (default 20) per task and `QUMIND_GROUNDED_GENERATION_MAX_TOTAL_COUNT` (default 100) per job. Fewer may be returned; that is not a failure",
+            "examples": [
+              3
+            ],
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "instruction": {
+            "description": "What to produce, as untrusted text placed in a task block (never in a system prompt). At most `QUMIND_GROUNDED_GENERATION_MAX_INSTRUCTION_CHARS` characters (default 4000) after Unicode NFC normalization, counted together with the schema's `title` and `description` text; control characters other than newline and tab are refused. It cannot change the output envelope or the citation rule",
+            "examples": [
+              "Write one short statement that the sources support."
+            ],
+            "minLength": 1,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "task_key": {
+            "description": "Your label for the task, unique in the job and echoed in the output",
+            "examples": [
+              "t1"
+            ],
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Task Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_key",
+          "instruction",
+          "chunk_ids",
+          "count"
+        ],
+        "title": "GroundedGenerationTask",
+        "type": "object"
+      },
+      "GroundedGenerationTaskResult": {
+        "additionalProperties": false,
+        "properties": {
+          "rejected": {
+            "description": "Items dropped by a check, each with its reason code",
+            "items": {
+              "$ref": "#/components/schemas/GroundedGenerationRejection"
+            },
+            "title": "Rejected",
+            "type": "array"
+          },
+          "requested": {
+            "description": "The task's `count`",
+            "examples": [
+              3
+            ],
+            "minimum": 1.0,
+            "title": "Requested",
+            "type": "integer"
+          },
+          "results": {
+            "description": "Results that passed every check; failed items are never returned",
+            "items": {
+              "$ref": "#/components/schemas/GroundedGenerationResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "returned": {
+            "description": "Results returned; never above `requested`, and may be below it, which is not a failure",
+            "examples": [
+              2
+            ],
+            "minimum": 0.0,
+            "title": "Returned",
+            "type": "integer"
+          },
+          "task_key": {
+            "description": "The task's `task_key`",
+            "examples": [
+              "t1"
+            ],
+            "title": "Task Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_key",
+          "requested",
+          "returned",
+          "results",
+          "rejected"
+        ],
+        "title": "GroundedGenerationTaskResult",
+        "type": "object"
+      },
       "GroundingCheckInput": {
         "additionalProperties": false,
         "examples": [
@@ -797,6 +1213,62 @@
         "title": "GroundingCheckItem",
         "type": "object"
       },
+      "GroundingCheckItemResult": {
+        "additionalProperties": false,
+        "properties": {
+          "item_key": {
+            "description": "The item's `item_key`",
+            "examples": [
+              "i1"
+            ],
+            "title": "Item Key",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Short model-written explanation (at most 300 characters, control characters removed, no IDs). Untrusted model output: log or show it, never act on it",
+            "examples": [
+              "The passage states the boiling point at sea level."
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "relied_on_chunk_ids": {
+            "description": "The item's chunks the verdict rests on; always a subset of its `chunk_ids`, possibly empty",
+            "examples": [
+              [
+                "0f8e4a52-3c1d-4b8e-9a63-2d7c5e1f9b40"
+              ]
+            ],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Relied On Chunk Ids",
+            "type": "array"
+          },
+          "verdict": {
+            "description": "`supported`: the chunks entail the claim. `unsupported`: they contradict it. `insufficient`: they do neither",
+            "enum": [
+              "supported",
+              "unsupported",
+              "insufficient"
+            ],
+            "examples": [
+              "supported"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_key",
+          "verdict",
+          "reason",
+          "relied_on_chunk_ids"
+        ],
+        "title": "GroundingCheckItemResult",
+        "type": "object"
+      },
       "GroundingCheckJobRequest": {
         "additionalProperties": false,
         "properties": {
@@ -830,6 +1302,33 @@
           "input"
         ],
         "title": "GroundingCheckJobRequest",
+        "type": "object"
+      },
+      "GroundingCheckOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "One result per input item, in input order",
+            "items": {
+              "$ref": "#/components/schemas/GroundingCheckItemResult"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "prompt_version": {
+            "description": "Version of the Qumind-owned prompt bundle that produced the verdicts",
+            "examples": [
+              "grounding_check.v1"
+            ],
+            "title": "Prompt Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt_version",
+          "items"
+        ],
+        "title": "GroundingCheckOutput",
         "type": "object"
       },
       "JobAcceptedResponse": {
@@ -965,6 +1464,12 @@
           },
           "output": {
             "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroundedGenerationOutput"
+              },
+              {
+                "$ref": "#/components/schemas/GroundingCheckOutput"
+              },
               {
                 "additionalProperties": true,
                 "type": "object"
@@ -3554,7 +4059,7 @@
     },
     "/v1/namespaces/{namespace}/jobs": {
       "post": {
-        "description": "Queues one run of a pipeline and returns its `job_id` at once; the work happens asynchronously. Poll `GET .../jobs/{job_id}`, or wait for the signed webhook when the client app has a webhook URL. The body is `{pipeline, idempotency_key, input}`; `input` follows the schema of the chosen pipeline. Installed pipelines: `grounding_check`.\n\n**Idempotency.** `idempotency_key` is unique across all of the client app's namespaces. Repeating the identical request (same namespace, pipeline, and input) returns the original job with `200` and queues nothing. The same key with a different request, or in another namespace, is `409 idempotency_key_conflict`.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). A frozen namespace rejects new jobs.\n\n**Side effects.** Stores a `queued` job and enqueues it. Readiness of the content is checked when the job runs, not here (`content_not_ready` then fails the job).\n\n**Errors.** `404 namespace_not_found` or `unknown_pipeline`, `409 namespace_frozen`, `idempotency_key_conflict` or `namespace_purging`, `422 invalid_job_input` or `validation_error`.",
+        "description": "Queues one run of a pipeline and returns its `job_id` at once; the work happens asynchronously. Poll `GET .../jobs/{job_id}`, or wait for the signed webhook when the client app has a webhook URL. The body is `{pipeline, idempotency_key, input}`; `input` follows the schema of the chosen pipeline. Installed pipelines: `grounded_generation`, `grounding_check`.\n\n**Idempotency.** `idempotency_key` is unique across all of the client app's namespaces. Repeating the identical request (same namespace, pipeline, and input) returns the original job with `200` and queues nothing. The same key with a different request, or in another namespace, is `409 idempotency_key_conflict`.\n\n**Auth.** Requires `Authorization: Bearer <api key>`.\n\n**Namespace rules.** A namespace belonging to another client app is indistinguishable from a missing one (`404`, never `403`). A frozen namespace rejects new jobs.\n\n**Side effects.** Stores a `queued` job and enqueues it. Readiness of the content is checked when the job runs, not here (`content_not_ready` then fails the job).\n\n**Errors.** `404 namespace_not_found` or `unknown_pipeline`, `409 namespace_frozen`, `idempotency_key_conflict` or `namespace_purging`, `422 invalid_job_input` or `validation_error`.",
         "operationId": "submit_job_v1_namespaces__namespace__jobs_post",
         "parameters": [
           {
@@ -3579,7 +4084,22 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GroundingCheckJobRequest"
+                "discriminator": {
+                  "mapping": {
+                    "grounded_generation": "#/components/schemas/GroundedGenerationJobRequest",
+                    "grounding_check": "#/components/schemas/GroundingCheckJobRequest"
+                  },
+                  "propertyName": "pipeline"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/GroundedGenerationJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/GroundingCheckJobRequest"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },

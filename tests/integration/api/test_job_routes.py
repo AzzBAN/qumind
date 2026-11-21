@@ -1,6 +1,7 @@
 """Job routes through the real DB as the non-owner runtime role (plan P1-42)."""
 
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -9,13 +10,16 @@ import pytest
 from qumind.core.config import ModelRole, ModelRoleSettings
 from qumind.core.db.rls import RlsContext
 from qumind.core.db.session import Database
+from qumind.core.ingestion.commands import DocumentCommands
 from qumind.core.jobs.queue import InMemoryTaskQueue
+from qumind.core.jobs.registry import PipelineRegistry
 from qumind.core.jobs.tasks import RUN_JOB_TASK
 from qumind.core.metering.schemas import JobUsage
 from qumind.core.metering.service import MeteringService
 from qumind.core.tenancy.service import NamespaceService
 from qumind.core.usage_types import AttemptOutcome, ModelCallUsage, ModelOperation
-from tests.integration.api.conftest import SeedApp
+from tests.integration.api.conftest import SeedApp, build_app
+from tests.integration.retrieval.rig import MODEL, make_collection, make_document
 from tests.integration.seeding import owner_engine, seed_job
 from tests.support.postgres import DbUrls
 
@@ -276,3 +280,141 @@ async def test_post_job_with_unknown_collection_key_returns_422_invalid_job_inpu
         "reason": "collection_keys_not_found",
         "collection_keys": ["ghost"],
     }
+
+
+@pytest.fixture
+async def builtin_api(
+    app_db: Database, commands: DocumentCommands, queue: InMemoryTaskQueue
+) -> AsyncIterator[httpx.AsyncClient]:
+    """API wired with the built-in pipelines (``grounded_generation``, ``grounding_check``)."""
+    registry = PipelineRegistry.from_distribution("qumind-ai")
+    registrations = tuple(registry.get(name) for name in registry.names())
+    transport = httpx.ASGITransport(
+        app=build_app(app_db, commands, queue, registrations=registrations, embedding_model=MODEL)
+    )
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
+
+
+def _gen_body(
+    chunk_ids: list[str], *, key: str = "gen-req-1", collection: str = "handbook"
+) -> dict[str, Any]:
+    return {
+        "pipeline": "grounded_generation",
+        "idempotency_key": key,
+        "input": {
+            "collection_keys": [collection],
+            "schema": {
+                "type": "object",
+                "properties": {"statement": {"type": "string", "maxLength": 300}},
+                "required": ["statement"],
+            },
+            "tasks": [
+                {
+                    "task_key": "t1",
+                    "instruction": "Write one short statement supported by the sources.",
+                    "chunk_ids": chunk_ids,
+                    "count": 1,
+                }
+            ],
+        },
+    }
+
+
+def _check_body(
+    chunk_ids: list[str], *, key: str = "check-req-1", collection: str = "handbook"
+) -> dict[str, Any]:
+    return {
+        "pipeline": "grounding_check",
+        "idempotency_key": key,
+        "input": {
+            "collection_keys": [collection],
+            "items": [
+                {
+                    "item_key": "i1",
+                    "claim": "Water boils at 100 degrees Celsius at sea level.",
+                    "chunk_ids": chunk_ids,
+                }
+            ],
+        },
+    }
+
+
+async def test_post_grounded_generation_job_returns_202_then_200_on_duplicate(
+    builtin_api: httpx.AsyncClient,
+    app_db: Database,
+    seed_app: SeedApp,
+    queue: InMemoryTaskQueue,
+) -> None:
+    app = await seed_app("a")
+    await builtin_api.put("/v1/namespaces/ns", headers=app.headers)
+    ns_id = await _namespace_id(app_db, app.client_app_id, "ns")
+    col = await make_collection(app_db, ns_id, "handbook")
+    doc = await make_document(
+        app_db, ns_id, col, "doc-1", ["Water boils at 100 degrees Celsius at sea level."]
+    )
+    body = _gen_body([str(doc.chunk_ids[0])])
+
+    first = await builtin_api.post("/v1/namespaces/ns/jobs", json=body, headers=app.headers)
+    second = await builtin_api.post("/v1/namespaces/ns/jobs", json=body, headers=app.headers)
+
+    assert (first.status_code, second.status_code) == (202, 200)
+    assert first.json() == second.json()
+    assert first.json()["status"] == "queued"
+    assert [t.name for t in queue.pending].count(RUN_JOB_TASK) == 1
+
+
+@pytest.mark.parametrize("pipeline", ["grounded_generation", "grounding_check"])
+async def test_post_job_with_unknown_chunk_returns_422_invalid_job_input(
+    builtin_api: httpx.AsyncClient,
+    app_db: Database,
+    seed_app: SeedApp,
+    queue: InMemoryTaskQueue,
+    pipeline: str,
+) -> None:
+    app = await seed_app("a")
+    await builtin_api.put("/v1/namespaces/ns", headers=app.headers)
+    ns_id = await _namespace_id(app_db, app.client_app_id, "ns")
+    await make_collection(app_db, ns_id, "handbook")
+    unknown = str(uuid.uuid4())
+    body = (
+        _gen_body([unknown], key=f"bad-{pipeline}")
+        if pipeline == "grounded_generation"
+        else _check_body([unknown], key=f"bad-{pipeline}")
+    )
+
+    response = await builtin_api.post("/v1/namespaces/ns/jobs", json=body, headers=app.headers)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_job_input"
+    assert response.json()["data"] == {"reason": "chunk_not_found", "chunk_ids": [unknown]}
+    assert queue.pending == ()
+
+
+async def test_frozen_namespace_rejects_both_pipelines(
+    builtin_api: httpx.AsyncClient,
+    app_db: Database,
+    seed_app: SeedApp,
+    queue: InMemoryTaskQueue,
+) -> None:
+    app = await seed_app("a")
+    await builtin_api.put("/v1/namespaces/ns", headers=app.headers)
+    ns_id = await _namespace_id(app_db, app.client_app_id, "ns")
+    col = await make_collection(app_db, ns_id, "handbook")
+    doc = await make_document(
+        app_db, ns_id, col, "doc-1", ["Water boils at 100 degrees Celsius at sea level."]
+    )
+    chunk = [str(doc.chunk_ids[0])]
+    await builtin_api.post("/v1/namespaces/ns/freeze", headers=app.headers)
+
+    gen = await builtin_api.post(
+        "/v1/namespaces/ns/jobs", json=_gen_body(chunk, key="frozen-gen"), headers=app.headers
+    )
+    check = await builtin_api.post(
+        "/v1/namespaces/ns/jobs", json=_check_body(chunk, key="frozen-check"), headers=app.headers
+    )
+
+    assert (gen.status_code, check.status_code) == (409, 409)
+    assert gen.json()["code"] == "namespace_frozen"
+    assert check.json()["code"] == "namespace_frozen"
+    assert queue.pending == ()

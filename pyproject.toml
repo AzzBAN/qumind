@@ -38,6 +38,7 @@ qumind-worker = "qumind.worker.main:main"
 
 # Built-in pipelines (plan B11): each name must equal its registration's ``name``.
 [project.entry-points."qumind.pipelines"]
+grounded_generation = "qumind.pipelines.grounded_generation.pipeline:REGISTRATION"
 grounding_check = "qumind.pipelines.grounding_check.pipeline:REGISTRATION"
 
 [dependency-groups]

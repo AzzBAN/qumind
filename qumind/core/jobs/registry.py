@@ -4,11 +4,17 @@ Each entry point resolves to a ``PipelineRegistration`` whose ``name`` equals th
 name. ``core`` never imports a pipeline statically.
 """
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from importlib.metadata import EntryPoint, entry_points
 from typing import Any, Final, Self
 
-from qumind.core.jobs.errors import DuplicatePipeline, PipelineLoadError, UnknownPipeline
+from qumind.core.config import ModelRole
+from qumind.core.jobs.errors import (
+    DuplicatePipeline,
+    PipelineLoadError,
+    PipelineRoleNotConfigured,
+    UnknownPipeline,
+)
 from qumind.core.jobs.pipeline import PipelineRegistration
 
 __all__ = ["ENTRY_POINT_GROUP", "PipelineRegistry"]
@@ -31,6 +37,16 @@ class PipelineRegistry:
             registry.register(_load(point))
         return registry
 
+    @classmethod
+    def from_distribution(cls, distribution: str) -> Self:
+        """Load only ``distribution``'s ``qumind.pipelines`` entry points (for snapshots)."""
+        own = [
+            point
+            for point in entry_points(group=ENTRY_POINT_GROUP)
+            if point.dist is not None and point.dist.name == distribution
+        ]
+        return cls.from_entry_points(own)
+
     def register(self, registration: AnyRegistration) -> None:
         if registration.name in self._pipelines:
             raise DuplicatePipeline(data={"pipeline": registration.name})
@@ -44,6 +60,14 @@ class PipelineRegistry:
 
     def names(self) -> tuple[str, ...]:
         return tuple(sorted(self._pipelines))
+
+    def check_required_roles(self, configured: Collection[ModelRole]) -> None:
+        """Refuse startup when an installed pipeline needs an unconfigured role (spec D40)."""
+        present = frozenset(configured)
+        for name in self.names():
+            missing = sorted(self._pipelines[name].required_roles - present, key=lambda r: r.value)
+            if missing:
+                raise PipelineRoleNotConfigured(name, missing[0])
 
 
 def _load(point: EntryPoint) -> AnyRegistration:
