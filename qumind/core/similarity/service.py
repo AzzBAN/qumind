@@ -8,6 +8,7 @@ metering through the caller's ``UsageRecorder``), and computes exact cosine simi
 No database access, no stored text, and no text or vectors are ever logged.
 """
 
+import asyncio
 import math
 import operator
 from collections.abc import Sequence
@@ -74,20 +75,21 @@ class SimilarityService:
 
         if request.against is None:
             embeddings = await self._embedder.embed(request.texts, recorder=recorder)
-            units = [_normalize_vector(vector) for vector in embeddings.vectors]
-            pairs = _within_set_pairs(units, min_score=request.min_score)
+            split: int | None = None
             against_count = 0
         else:
             all_texts = (*request.texts, *request.against)
             embeddings = await self._embedder.embed(all_texts, recorder=recorder)
             split = len(request.texts)
-            left_units = [_normalize_vector(v) for v in embeddings.vectors[:split]]
-            right_units = [_normalize_vector(v) for v in embeddings.vectors[split:]]
-            pairs = _cross_set_pairs(left_units, right_units, min_score=request.min_score)
             against_count = len(request.against)
 
-        pairs.sort(key=lambda pair: (-pair.score, pair.a, pair.b))
-        top_pairs = tuple(pairs[: request.max_pairs])
+        top_pairs = await asyncio.to_thread(
+            _score_embeddings,
+            embeddings.vectors,
+            split=split,
+            min_score=request.min_score,
+            max_pairs=request.max_pairs,
+        )
         _log.info(
             "similarity_pairs_scored",
             embedding_model=embeddings.model,
@@ -148,6 +150,24 @@ def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
         msg = f"vector length mismatch: {len(a)} != {len(b)}"
         raise ValueError(msg)
     return _cosine_from_units(_normalize_vector(a), _normalize_vector(b))
+
+
+def _score_embeddings(
+    vectors: Sequence[Sequence[float]],
+    *,
+    split: int | None,
+    min_score: float,
+    max_pairs: int,
+) -> tuple[SimilarityPair, ...]:
+    if split is None:
+        units = [_normalize_vector(vector) for vector in vectors]
+        pairs = _within_set_pairs(units, min_score=min_score)
+    else:
+        left_units = [_normalize_vector(vector) for vector in vectors[:split]]
+        right_units = [_normalize_vector(vector) for vector in vectors[split:]]
+        pairs = _cross_set_pairs(left_units, right_units, min_score=min_score)
+    pairs.sort(key=lambda pair: (-pair.score, pair.a, pair.b))
+    return tuple(pairs[:max_pairs])
 
 
 def _normalize_vector(vector: Sequence[float]) -> tuple[float, ...] | None:

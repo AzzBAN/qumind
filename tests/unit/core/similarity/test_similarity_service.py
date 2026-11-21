@@ -1,9 +1,11 @@
 """Unit tests for ``qumind.core.similarity`` (spec §6.8 block 4, D36, D38; plan P2B-08)."""
 
+import asyncio
 import io
 import logging
 import math
-from collections.abc import AsyncIterator, Mapping, Sequence
+import threading
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from typing import Any
 
 import httpx
@@ -476,6 +478,59 @@ async def test_single_text_without_against_returns_empty_without_embed_call(
             SimilarityRequest(texts=("x" * 21,), min_score=0.5), recorder=recorder
         )
     assert raised.value.data["reason"] == TEXT_TOO_LONG_REASON
+
+
+async def test_score_pairs_offloads_scoring_to_worker_thread(
+    monkeypatch: pytest.MonkeyPatch,
+    recorder: RecordingRecorder,
+) -> None:
+    real_to_thread = asyncio.to_thread
+    main_thread_id = threading.get_ident()
+    worker_thread_ids: list[int] = []
+
+    async def spy_to_thread(func: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+        def _run() -> Any:
+            worker_thread_ids.append(threading.get_ident())
+            return func(*args, **kwargs)
+
+        return await real_to_thread(_run)
+
+    monkeypatch.setattr(asyncio, "to_thread", spy_to_thread)
+
+    fixed = _FixedEmbedder(
+        {
+            "a": (1.0, 0.0),
+            "b": (0.8, 0.6),
+            "c": (1.0, 0.0),
+        }
+    )
+    svc = SimilarityService(fixed, SimilaritySettings())
+
+    # Within-set scoring offloads to a worker thread with deterministic ordering.
+    within_result = await svc.score_pairs(
+        SimilarityRequest(texts=("a", "b", "c"), min_score=0.5),
+        recorder=recorder,
+    )
+    assert [(p.a, p.b) for p in within_result.pairs] == [(0, 2), (0, 1), (1, 2)]
+    assert len(worker_thread_ids) == 1
+    assert worker_thread_ids[0] != main_thread_id
+
+    # Cross-set scoring also offloads to a worker thread with deterministic ordering.
+    cross_result = await svc.score_pairs(
+        SimilarityRequest(texts=("a", "b"), against=("c", "b"), min_score=0.5),
+        recorder=recorder,
+    )
+    assert [(p.a, p.b) for p in cross_result.pairs] == [(0, 0), (1, 1), (0, 1), (1, 0)]
+    assert len(worker_thread_ids) == 2
+    assert worker_thread_ids[1] != main_thread_id
+
+    # Single-text short-circuit does not invoke asyncio.to_thread.
+    single_result = await svc.score_pairs(
+        SimilarityRequest(texts=("a",), min_score=0.5),
+        recorder=recorder,
+    )
+    assert single_result == SimilarityResult(embedding_model="fixed-emb", pairs=())
+    assert len(worker_thread_ids) == 2
 
 
 async def test_zero_norm_and_non_finite_vectors_score_zero(recorder: RecordingRecorder) -> None:
