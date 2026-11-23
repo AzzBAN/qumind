@@ -163,6 +163,64 @@ def test_citation_metrics_empty_generation_returns_zero() -> None:
 
     assert metrics.validity_rate == 0.0
     assert metrics.provenance_validity_rate == 0.0
+    assert metrics.schema_rejection_rate == 0.0
+
+
+def test_citation_metrics_report_schema_rejections_apart_from_citation_validity() -> None:
+    # 6 emitted: 4 break the client schema before any citation check, 2 are returned with
+    # valid citations. The citations screened were all valid; the schema failures are separate.
+    observations = (
+        GenerationObservation(
+            returned_valid_citations=2,
+            returned_valid_provenance=2,
+            returned_total=2,
+            verifier_rejected=0,
+            citation_rejected=0,
+            schema_rejected=4,
+        ),
+    )
+
+    metrics = citation_metrics(observations)
+
+    assert metrics.validity_rate == 1.0
+    assert metrics.schema_rejection_rate == pytest.approx(4 / 6)
+
+
+def test_citation_metrics_count_citation_failures_only_among_schema_valid_items() -> None:
+    # 5 emitted: 1 schema-invalid, 1 uncited, 1 verifier-rejected (cited validly), 2 returned.
+    observations = (
+        GenerationObservation(
+            returned_valid_citations=2,
+            returned_valid_provenance=2,
+            returned_total=2,
+            verifier_rejected=1,
+            citation_rejected=1,
+            schema_rejected=1,
+        ),
+    )
+
+    metrics = citation_metrics(observations)
+
+    assert metrics.validity_rate == pytest.approx(3 / 4)
+    assert metrics.schema_rejection_rate == pytest.approx(1 / 5)
+
+
+def test_citation_metrics_with_every_item_schema_invalid_have_no_valid_citations() -> None:
+    observations = (
+        GenerationObservation(
+            returned_valid_citations=0,
+            returned_valid_provenance=0,
+            returned_total=0,
+            verifier_rejected=0,
+            citation_rejected=0,
+            schema_rejected=3,
+        ),
+    )
+
+    metrics = citation_metrics(observations)
+
+    assert metrics.validity_rate == 0.0
+    assert metrics.schema_rejection_rate == 1.0
 
 
 # --- similarity sanity metrics & empty element behavior -------------------------------------
@@ -252,5 +310,6 @@ def test_grounding_metric_specs_mark_latency_informational_and_tokens_lower() ->
     assert by_name["verifier.precision"].direction is Direction.HIGHER_IS_BETTER
     assert by_name["verifier.recall"].direction is Direction.HIGHER_IS_BETTER
     assert by_name["citations.validity_rate"].direction is Direction.HIGHER_IS_BETTER
+    assert by_name["citations.schema_rejection_rate"].direction is Direction.LOWER_IS_BETTER
     assert by_name["similarity.pair_accuracy"].direction is Direction.HIGHER_IS_BETTER
     assert by_name["similarity.empty_element_accepted"].direction is Direction.INFORMATIONAL

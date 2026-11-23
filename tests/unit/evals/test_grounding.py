@@ -137,6 +137,7 @@ def test_committed_smoke_thresholds_cover_grounding_citations_and_similarity() -
         "verifier.hostile_rejection_rate",
         "verifier.relied_on_validity",
         "citations.validity_rate",
+        "citations.schema_rejection_rate",
         "citations.provenance_validity_rate",
         "citations.screening_accuracy",
         "similarity.pair_accuracy",
@@ -203,6 +204,9 @@ def test_latency_informational_does_not_fail_threshold_or_baseline() -> None:
                     metric="verifier.relied_on_validity", labels={"language": "id"}, value=1.0
                 ),
                 Measurement(metric="citations.validity_rate", labels={"language": "id"}, value=1.0),
+                Measurement(
+                    metric="citations.schema_rejection_rate", labels={"language": "id"}, value=0.0
+                ),
                 Measurement(
                     metric="citations.provenance_validity_rate",
                     labels={"language": "id"},

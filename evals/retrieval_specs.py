@@ -34,6 +34,14 @@ RETRIEVAL_METRICS: tuple[MetricSpec, ...] = (
         _TOKEN_TOLERANCE,
     ),
     _spec(
+        "indexing.estimated_input_tokens_per_document",
+        "Gateway-estimated input tokens per indexed document, per role, for attempts the "
+        "server did not measure (failed attempts, or a missing or all-zero usage).",
+        "tokens",
+        _INFO,
+        0.0,
+    ),
+    _spec(
         "topics.purity",
         "Topic-document mentions that carry the topic's majority concept (no wrong merges).",
         "ratio",
