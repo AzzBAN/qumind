@@ -2,6 +2,6 @@
 # prompt_version (O34). Changing a listed file version means bumping the bundle version and
 # running the eval smoke suite.
 bundle: grounding_check
-version: 1
+version: 2
 prompts:
-  verify_claim: 1
+  verify_claim: 2

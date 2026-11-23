@@ -68,12 +68,17 @@ class VerifierReply(BaseModel):
     A ``supported`` verdict must name at least one source it rests on; a reply that does not
     is invalid output (repaired, then ``StructuredOutputError``), never silently downgraded.
     Use ``verifier_reply_model(n)`` for a call: it also limits the IDs to the labels shown.
+
+    ``reason`` comes before ``verdict`` on purpose: constrained decoding emits the keys in
+    schema order, so the model states its reasoning first and the verdict follows from it. With
+    the verdict first, a small model commits to one and then writes a reason that argues
+    against it.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    verdict: Verdict = Field(description="supported, unsupported, or insufficient")
     reason: str = Field(description="One or two short sentences explaining the verdict")
+    verdict: Verdict = Field(description="supported, unsupported, or insufficient")
     relied_on_source_ids: list[str] = Field(description=RELIED_ON_DESCRIPTION)
 
     @model_validator(mode="after")
