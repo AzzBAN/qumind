@@ -227,7 +227,7 @@ async def test_run_against_database_derives_provenance_and_meters_both_roles(
     assert {r.document_keys for r in en.results} == {("en",)}
     assert {r.document_keys for r in ind.results} == {("id",)}
     assert {r.grounding.status for r in (*en.results, *ind.results)} == {"supported"}
-    assert output.prompt_version == "grounded_generation.v1"
+    assert output.prompt_version == "grounded_generation.v2"
     roles = sorted(e.role.value for e in recorder.events)
     assert roles == ["generator"] * 2 + ["verifier"] * 4
 

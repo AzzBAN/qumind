@@ -62,7 +62,7 @@ __all__ = [
 PROMPT_PACKAGE: Final = "qumind.pipelines.grounded_generation"
 PROMPT_NAME: Final = "generate"
 # Must equal the manifest's ref: bumping the bundle is a reviewed code change (and an eval run).
-PROMPT_VERSION: Final = "grounded_generation.v1"
+PROMPT_VERSION: Final = "grounded_generation.v2"
 # The code-chosen key of the task block; the client's task_key never reaches the model.
 TASK_BLOCK_KEY: Final = "task"
 # Output tokens for the reply's envelope ({"items": [...]}) beyond the per-result budget.

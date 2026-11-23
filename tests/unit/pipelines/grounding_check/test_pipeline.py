@@ -239,7 +239,7 @@ async def test_prompt_version_in_output(rig: Rig) -> None:
     output = await REGISTRATION.run(rig.ctx, job_input(SUPPORTED))
 
     dumped = GroundingCheckOutput.model_validate(output).model_dump(mode="json")
-    assert dumped["prompt_version"] == "grounding_check.v1"
+    assert dumped["prompt_version"] == "grounding_check.v2"
     assert dumped["items"][0]["relied_on_chunk_ids"] == [str(BOILING_ID)]
 
 
@@ -520,7 +520,7 @@ def test_prompt_bundle_mismatch_stops_registry_loading_at_startup(
 ) -> None:
     # Arrange: a committed manifest whose bundle no longer matches the code's PROMPT_VERSION,
     # and a fresh import of the pipeline module, as at process startup.
-    bumped = PromptManifest(bundle="grounding_check", version=2, prompts={"verify_claim": 1})
+    bumped = PromptManifest(bundle="grounding_check", version=3, prompts={"verify_claim": 2})
     monkeypatch.setattr(PromptManifest, "from_package", classmethod(lambda cls, _pkg: bumped))
     monkeypatch.delitem(sys.modules, PIPELINE_MODULE)
     point = EntryPoint(

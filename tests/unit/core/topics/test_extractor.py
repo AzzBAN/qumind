@@ -12,7 +12,14 @@ from qumind.core.llm.errors import StructuredOutputError
 from qumind.core.llm.prompts import SOURCE_SAFETY_PREAMBLE
 from qumind.core.topics.errors import TopicExtractionFailed
 from qumind.core.topics.extractor import TopicExtractor, plan_windows
-from qumind.core.topics.schemas import ChunkText
+from qumind.core.topics.schemas import (
+    MAX_TOPICS,
+    MIN_TOPICS,
+    ChunkText,
+    DocumentTopics,
+    WindowTopics,
+    topics_reply_model,
+)
 from qumind.core.usage_types import ModelOperation
 from tests import arch_rules
 from tests.fakes.model_server import FakeModelServer
@@ -183,6 +190,80 @@ async def test_ordinal_outside_the_window_but_inside_the_document_is_dropped(
 
     by_label = {t.label: t.chunk_ordinals for t in result.topics}
     assert by_label == {"A": (0, 2), "B": (1,), "C": (0,), "D": (2, 3)}
+
+
+def ordinals_schema(request_body: object) -> tuple[str, dict[str, object]]:
+    """The reply-format name and the ``chunk_ordinals`` schema one request sent."""
+    spec = request_body["response_format"]["json_schema"]  # type: ignore[index]
+    topic_ref = spec["schema"]["properties"]["topics"]["items"]["$ref"]
+    topic_schema = spec["schema"]["$defs"][topic_ref.rsplit("/", 1)[-1]]
+    return spec["name"], topic_schema["properties"]["chunk_ordinals"]
+
+
+async def test_reply_schema_offers_only_the_ordinals_shown(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    await make_extractor(client).extract(make_chunks(3, start=4), recorder=recorder)
+
+    name, ordinals = ordinals_schema(server.requests[0].body)
+    assert name == "DocumentTopics"
+    assert ordinals["items"] == {"type": "integer", "enum": [4, 5, 6]}
+    assert (ordinals["minItems"], ordinals["maxItems"]) == (1, 3)
+
+
+async def test_reply_schema_of_a_single_chunk_document_offers_one_ordinal(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    await make_extractor(client).extract(make_chunks(1), recorder=recorder)
+
+    _, ordinals = ordinals_schema(server.requests[0].body)
+    assert ordinals["items"] == {"type": "integer", "enum": [0]}
+    assert ordinals["maxItems"] == 1
+
+
+async def test_each_window_reply_schema_offers_its_own_ordinals(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    extractor = make_extractor(client, window_tokens=2 * TOKENS_PER_CHUNK)
+
+    await extractor.extract(make_chunks(4), recorder=recorder)
+
+    schemas = [ordinals_schema(request.body) for request in server.requests]
+    assert [name for name, _ in schemas] == ["WindowTopics", "WindowTopics"]
+    assert [ordinals["items"]["enum"] for _, ordinals in schemas] == [[0, 1], [2, 3]]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("base", "min_topics"),
+    [(DocumentTopics, MIN_TOPICS), (WindowTopics, 1)],
+    ids=["single", "window"],
+)
+def test_reply_model_keeps_the_topic_count_bounds_of_its_base(
+    base: type[WindowTopics], min_topics: int
+) -> None:
+    model = topics_reply_model(base, (0, 1))
+
+    topics = model.model_json_schema()["properties"]["topics"]
+    assert issubclass(model, base)
+    assert model.__name__ == base.__name__
+    assert (topics["minItems"], topics["maxItems"]) == (min_topics, MAX_TOPICS)
+
+
+def test_reply_model_still_validates_an_ordinal_it_did_not_offer() -> None:
+    # The enum guides constrained decoding; an unshown ordinal from a server without it is
+    # dropped by the extractor (never repaired), so validation must let it through.
+    model = topics_reply_model(DocumentTopics, (0,))
+
+    parsed = model.model_validate_json(
+        reply(topic("Satu", [0]), topic("Dua", [1]), topic("Tiga", [0, 7]))
+    )
+
+    assert [t.chunk_ordinals for t in parsed.topics] == [[0], [1], [0, 7]]
+
+
+def test_reply_model_refuses_an_empty_ordinal_list() -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        topics_reply_model(DocumentTopics, ())
 
 
 # --- windowing and merge --------------------------------------------------------------------

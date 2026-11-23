@@ -5,7 +5,7 @@ for job state; the queue only carries the work, so every state change goes throu
 ``JobService`` (fenced writes, compare-and-set transitions).
 
 Per attempt: skip finished jobs, cancel when the namespace is purging, treat a ``running`` job
-whose lease (the attempt timeout) ran out as a stopped attempt, count the attempt, run the
+whose lease (attempt timeout plus grace) ran out as a stopped attempt, count the attempt, run the
 pipeline under the timeout, and re-check the namespace before writing the output. A transient
 model failure re-queues the job and asks the queue for a retry until ``max_attempts``, then the
 job fails with ``model_unavailable``. A purge cancels the job and never produces a failure.
@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Protocol
 
+from qumind.core.config import DEFAULT_JOB_LEASE_GRACE_S
 from qumind.core.errors import QumindError
 from qumind.core.jobs.errors import (
     InvalidJobTransition,
@@ -106,6 +107,7 @@ class JobRunner:
         max_attempts: int,
         timeout_s: float,
         retry_delays: RetryDelays,
+        lease_grace_s: float = DEFAULT_JOB_LEASE_GRACE_S,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._jobs = jobs
@@ -114,6 +116,7 @@ class JobRunner:
         self._status = namespace_status
         self._max_attempts = max_attempts
         self._timeout_s = timeout_s
+        self._lease_grace_s = lease_grace_s
         self._retry_delays = retry_delays
         self._clock = clock
 
@@ -155,7 +158,8 @@ class JobRunner:
         """Count the attempt (``queued`` to ``running``), recovering a stopped attempt first."""
         if job.status is JobStatus.RUNNING:
             started = job.started_at
-            if started is not None and self._clock() < started + timedelta(seconds=self._timeout_s):
+            lease = timedelta(seconds=self._timeout_s + self._lease_grace_s)
+            if started is not None and self._clock() < started + lease:
                 _log.info("job_attempt_running_elsewhere", job_id=str(job.id))
                 return RunOutcome.SKIPPED
             _log.warning("job_attempt_lease_expired", job_id=str(job.id), attempts=job.attempts)

@@ -611,23 +611,23 @@ async def test_prompt_version_bundle_includes_the_verify_prompt(rig: Rig) -> Non
 
     output = await run(rig, gen_input(task("t1", BOIL)))
 
-    assert output.prompt_version == PROMPT_VERSION == committed.ref == "grounded_generation.v1"
+    assert output.prompt_version == PROMPT_VERSION == committed.ref == "grounded_generation.v2"
     assert committed.included_refs == (GroundingVerifier().prompt_version,)
-    assert committed.included_refs == ("grounding_check.v1",)
+    assert committed.included_refs == ("grounding_check.v2",)
 
 
 @pytest.mark.parametrize(
     "manifest",
     [
-        PromptManifest("grounded_generation", 1, {"generate": 1}, {"grounding_check": 2}),
-        PromptManifest("grounded_generation", 1, {"generate": 1}),
-        PromptManifest("grounded_generation", 2, {"generate": 1}, {"grounding_check": 1}),
+        PromptManifest("grounded_generation", 2, {"generate": 1}, {"grounding_check": 3}),
+        PromptManifest("grounded_generation", 2, {"generate": 1}),
+        PromptManifest("grounded_generation", 3, {"generate": 1}, {"grounding_check": 2}),
     ],
     ids=["verify_version", "verify_missing", "own_version"],
 )
 def test_prompt_bundle_mismatch_refuses_construction(manifest: PromptManifest) -> None:
     with pytest.raises(PromptFileInvalid) as raised:
-        Generator(verifier_prompt_version="grounding_check.v1", manifest=manifest)
+        Generator(verifier_prompt_version="grounding_check.v2", manifest=manifest)
 
     assert raised.value.reason == "bundle_mismatch"
 

@@ -4,7 +4,9 @@ Per language: one collection in the eval namespace, indexed in process by the wo
 handlers (``evals.stack``). Phase 1 metrics, per language (and budget where it applies):
 
 * indexing: failed-document rate, latency per document, model tokens per document per role
-  (server-measured, from ``usage_event``), chunk count;
+  (server-measured, from ``usage_event``), the gateway's input-token estimate for attempts
+  the server did not measure (reported apart, never added to the measured tokens), chunk
+  count;
 * topics: purity and inverse purity of topic-chunk links against gold concepts (the merge),
   canonical topics per concept;
 * retrieval: evidence reachability (gold phrases intact in some chunk), coverage evenness
@@ -103,7 +105,11 @@ async def _record_tokens(
     stack: EvalStack, scope: RetrievalScope, golden: GoldenCollection, out: _Out
 ) -> None:
     stmt = (
-        select(UsageEvent.role, func.sum(UsageEvent.input_tokens + UsageEvent.output_tokens))
+        select(
+            UsageEvent.role,
+            func.sum(UsageEvent.input_tokens + UsageEvent.output_tokens),
+            func.coalesce(func.sum(UsageEvent.estimated_input_tokens), 0),
+        )
         .where(
             UsageEvent.namespace_id == scope.namespace_id,
             UsageEvent.collection_key == golden.language,
@@ -114,9 +120,11 @@ async def _record_tokens(
         RlsContext(namespace_id=scope.namespace_id)
     ) as s:
         rows = (await s.execute(stmt)).all()
-    for role, tokens in sorted(rows):
+    count = len(golden.documents)
+    for role, tokens, estimated in sorted(rows):
+        out.add("indexing.model_tokens_per_document", int(tokens) / count, role=role)
         out.add(
-            "indexing.model_tokens_per_document", int(tokens) / len(golden.documents), role=role
+            "indexing.estimated_input_tokens_per_document", int(estimated or 0) / count, role=role
         )
 
 

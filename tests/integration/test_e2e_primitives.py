@@ -487,7 +487,7 @@ async def test_e2e_primitives_chain_ingest_retrieve_generate_verify_similarity_a
     assert gen_job_resp.status_code == 200
     gen_job = gen_job_resp.json()
     assert gen_job["status"] == "succeeded"
-    assert gen_job["output"]["prompt_version"] == "grounded_generation.v1"
+    assert gen_job["output"]["prompt_version"] == "grounded_generation.v2"
     (gen_task,) = gen_job["output"]["tasks"]
     assert gen_task["task_key"] == "t1"
     assert gen_task["requested"] == 2
@@ -618,7 +618,7 @@ async def test_e2e_primitives_chain_ingest_retrieve_generate_verify_similarity_a
     assert check_job_resp.status_code == 200
     check_job = check_job_resp.json()
     assert check_job["status"] == "succeeded"
-    assert check_job["output"]["prompt_version"] == "grounding_check.v1"
+    assert check_job["output"]["prompt_version"] == "grounding_check.v2"
     items = check_job["output"]["items"]
     assert [(i["item_key"], i["verdict"]) for i in items] == [
         ("i_sup", "supported"),

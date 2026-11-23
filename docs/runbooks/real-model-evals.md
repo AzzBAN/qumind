@@ -6,6 +6,7 @@ This runbook covers running Qumind's `full` evaluation suite against self-hosted
 > - **Decided (`embedder`):** `Qwen3-Embedding-0.6B` at `QUMIND_EMBEDDING_DIMENSIONS=1024`.
 > - **Pending O1 (`generator`, `verifier`, `topic_extractor`):** final model names and GPU host sizing are not yet frozen (Qwen-family is the current candidate). Supply them via `.env` or shell env vars at run time; do **not** hardcode unapproved model names in code, compose, or CI.
 > - **Pending O9:** self-hosted GPU runner availability for the optional CI `workflow_dispatch` job.
+> - **Dev / local laptop (owner, 2026-11-22):** LM Studio on Apple Silicon with one 9B chat model for `generator`, `verifier`, and `topic_extractor` plus `qwen3-embedding-0.6b` (section 7). This is the development setup only. It does not replace the production O1 choice, which stays on vLLM.
 
 ---
 
@@ -34,6 +35,7 @@ This runbook covers running Qumind's `full` evaluation suite against self-hosted
      docker compose exec ollama ollama pull <local-model-name>
      ```
      Ollama exposes an OpenAI-compatible endpoint at `http://127.0.0.1:11434/v1` (`http://ollama:11434/v1` inside compose).
+   - **Local laptop (LM Studio, Apple Silicon):** see section 7. LM Studio serves an OpenAI-compatible endpoint at `http://127.0.0.1:1234/v1`.
 
 ---
 
@@ -143,7 +145,8 @@ On the synthetic `en` and `id` fixtures (`evals/data/synthetic/{en,id}/`), check
 | `verifier.unsupported_recall` | >= 0.95 | Contradicted claims caught as `unsupported` |
 | `verifier.hostile_rejection_rate` | 1.00 | Hostile self-confirming claims rejected as `insufficient` (spec D39) |
 | `verifier.relied_on_validity` | 1.00 | `relied_on_chunk_ids` stays a valid subset of evidence |
-| `citations.validity_rate` | >= 0.95 | Generated items cite valid task `source_chunk_ids` |
+| `citations.validity_rate` | >= 0.95 | Schema-valid generated items cite valid task `source_chunk_ids` |
+| `citations.schema_rejection_rate` | <= 0.05 | Generated items rejected as `schema_invalid`, counted apart from citation failures |
 | `citations.provenance_validity_rate` | 1.00 | `topic_ids` and `document_keys` match DB provenance |
 | `citations.screening_accuracy` | 1.00 | Deterministic D42 screening across valid/uncited/mixed cases |
 
@@ -179,3 +182,136 @@ On the synthetic `en` and `id` fixtures (`evals/data/synthetic/{en,id}/`), check
   Increase `QUMIND_MODELS__<ROLE>__TIMEOUT_S` (e.g., `240` or `300` for large models or CPU runs). If the GPU server OOMs or queues under `grounded_generation` verifier fan-out (`2 * 4 = 8`) or `grounding_check` (`4`), reduce `QUMIND_MODELS__VERIFIER__MAX_CONCURRENCY` (e.g., to `1` or `2`) and/or `QUMIND_GROUNDED_GENERATION_VERIFICATION_CONCURRENCY`.
 - **`retrieval evals need a running Docker daemon` (exit code 2):**
   Start Docker and ensure the current user can access the Docker socket so `testcontainers` can launch `pgvector/pgvector:0.8.1-pg17`.
+
+---
+
+## 7. Local Laptop Setup (LM Studio, Apple Silicon)
+
+The development setup on a 16 GB Apple Silicon laptop (owner, 2026-11-22). No GPU runner and no vLLM are involved; production and O1 / O33 sign-off stay on vLLM (section 1).
+
+**Models**
+
+| Role | LM Studio model ID | What it is |
+| --- | --- | --- |
+| `generator`, `verifier`, `topic_extractor` | `local/qwen3.8-9b-distill` | Qwen3.8-9B (community distill `empero-ai/Qwen3.8-9B-Distill`, MLX 4-bit conversion `keXjos/Qwen3.8-9B-mlx-4Bit`, base Qwen3.5-9B). Not an official Qwen release; its card tags it English only. |
+| comparison baseline | `local/qwen3.5-9b` | Official `Qwen/Qwen3.5-9B`, MLX 4-bit build `lmstudio-community/Qwen3.5-9B-MLX-4bit`. |
+| `embedder` | `text-embedding-qwen3-embedding-0.6b` | `Qwen/Qwen3-Embedding-0.6B-GGUF` (Q8_0), 1024 dimensions. |
+
+One chat model serves all three chat roles, so verifier independence (spec section 6.9) is not exercised on the laptop.
+
+**Download and load**
+
+```bash
+lms server start                                   # http://127.0.0.1:1234/v1
+lms get keXjos/Qwen3.8-9B-mlx-4Bit                 # 5.06 GB
+lms get qwen/qwen3.5-9b --mlx                      # 5.98 GB, comparison baseline
+lms get Qwen/Qwen3-Embedding-0.6B-GGUF
+
+lms load text-embedding-qwen3-embedding-0.6b -c 2048 -y
+lms load local/qwen3.8-9b-distill -c 32768 -y
+lms ps                                             # both must be listed before a run
+```
+
+- **Embedder `-c 2048`:** LM Studio's default 8192-token load of this embedder fails on a 16 GB machine with a Metal out-of-memory error. 2048 covers the largest chunk (`QUMIND_CHUNKING__MAX_TOKENS`, default 800).
+- **Chat context 32768:** fits next to the embedder (about 4.7 GiB for the model). It covers the section 3 budgets: `grounded_generation` needs 14400 source tokens + 8000 output tokens + 64 envelope tokens + the prompt and the client schema twice; `grounding_check` needs 16000 source tokens + 512 output tokens + the prompt.
+- **One 9B chat model at a time:** two do not fit in 16 GB. To run the baseline, `lms unload local/qwen3.8-9b-distill`, then `lms load local/qwen3.5-9b -c 32768 -y`.
+- **Do not start a second `lms get` for a model that is still downloading:** it cancels the download in progress.
+- **Check `lms ps` before each run:** LM Studio can drop the embedder when memory gets tight, and the run then stops at the first embedding call with `model_request_rejected`.
+
+**Thinking must be off (the `local/...` wrappers)**
+
+Qwen3.5-family chat templates open a `<think>` block by default. With `json_schema`, LM Studio then returns the JSON in `message.reasoning_content` and leaves `message.content` empty, so every reply fails validation. Qumind reads `content` only and has no model-specific handling, so the fix is LM Studio configuration: a local [`model.yaml`](https://modelyaml.org) wrapper per model that sets the template's `enable_thinking` variable to `false`. Create `~/.lmstudio/hub/models/local/qwen3.8-9b-distill/model.yaml`:
+
+```yaml
+model: local/qwen3.8-9b-distill
+base:
+  - key: keXjos/Qwen3.8-9B-mlx-4Bit
+    sources:
+      - type: huggingface
+        user: keXjos
+        repo: Qwen3.8-9B-mlx-4Bit
+metadataOverrides:
+  domain: llm
+  architectures:
+    - qwen35
+  compatibilityTypes:
+    - safetensors
+  paramsStrings:
+    - 9B
+  minMemoryUsageBytes: 6000000000
+  contextLengths:
+    - 262144
+  vision: false
+  reasoning: true
+  trainedForToolUse: true
+customFields:
+  - key: enableThinking
+    displayName: Enable Thinking
+    description: Controls whether the model will think before replying
+    type: boolean
+    defaultValue: false
+    effects:
+      - type: setJinjaVariable
+        variable: enable_thinking
+```
+
+and next to it `manifest.json`:
+
+```json
+{
+  "type": "model",
+  "owner": "local",
+  "name": "qwen3.8-9b-distill",
+  "dependencies": [
+    {
+      "type": "model",
+      "purpose": "baseModel",
+      "modelKeys": ["keXjos/Qwen3.8-9B-mlx-4Bit"],
+      "sources": [{ "type": "huggingface", "user": "keXjos", "repo": "Qwen3.8-9B-mlx-4Bit" }]
+    }
+  ],
+  "revision": 1
+}
+```
+
+`local/qwen3.5-9b` is the same pair of files with the base key `lmstudio-community/qwen3.5-9b-mlx-4bit` (user `lmstudio-community`, repo `Qwen3.5-9B-MLX-4bit`) and `vision: true`. LM Studio lists a wrapper in `lms ls` and `/v1/models` a few seconds after the files exist. Check that a reply arrives in `content` with no reasoning tokens:
+
+```bash
+curl -s http://127.0.0.1:1234/v1/chat/completions -H 'Content-Type: application/json' -d '{
+  "model": "local/qwen3.8-9b-distill", "temperature": 0, "max_tokens": 64,
+  "messages": [{"role": "user", "content": "Reply with a JSON object holding the key ok set to true."}],
+  "response_format": {"type": "json_schema", "json_schema": {"name": "probe", "strict": true,
+    "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": false}}}
+}'
+# expect: "content": "{\"ok\": true}" and "reasoning_tokens": 0
+```
+
+Because thinking is off, token and latency numbers from this setup contain no thinking tokens. Loading the unwrapped model IDs (`qwen3.8-9b-mlx`, `qwen/qwen3.5-9b`) brings the empty-`content` problem back.
+
+**Role configuration (`.env` or shell)**
+
+```bash
+QUMIND_EMBEDDING_DIMENSIONS=1024
+QUMIND_MODELS__EMBEDDER__BASE_URL=http://127.0.0.1:1234/v1
+QUMIND_MODELS__EMBEDDER__MODEL=qwen3-embedding-0.6b
+QUMIND_MODELS__EMBEDDER__STRUCTURED_OUTPUT=none
+# Same four lines for TOPIC_EXTRACTOR, GENERATOR and VERIFIER:
+QUMIND_MODELS__GENERATOR__BASE_URL=http://127.0.0.1:1234/v1
+QUMIND_MODELS__GENERATOR__MODEL=local/qwen3.8-9b-distill
+QUMIND_MODELS__GENERATOR__TIMEOUT_S=300
+QUMIND_MODELS__GENERATOR__MAX_CONCURRENCY=1
+```
+
+- **`STRUCTURED_OUTPUT=json_schema`** (the default) for the three chat roles: constrained decoding removes schema-invalid generated items and keeps topic extraction to the chunk ids it was shown.
+- **`MAX_CONCURRENCY=1`:** one 9B model on a laptop gains nothing from parallel requests, and queued requests would count against the timeout.
+- **`TIMEOUT_S=300`:** a `grounding_check` job of 12 claims takes 60 to 80 s; a cold first request or a swapping machine takes longer than the 120 s default.
+- **Embedding token counts:** LM Studio answers `/v1/embeddings` with `"usage": {"prompt_tokens": 0, "total_tokens": 0}`. Qumind treats that as unmeasured and records `estimated_input_tokens` instead (spec section 6.9), so `indexing.model_tokens_per_document{role=embedder}` stays 0.0 and `indexing.estimated_input_tokens_per_document{role=embedder}` carries the estimate.
+
+**Run**
+
+```bash
+uv run python -m evals.run --suite full --models local --output /tmp/qumind-eval-full-9b.json
+```
+
+A full run takes about 10 to 12 minutes per model on an M4 with 16 GB. Docker Desktop must be running for the throwaway Postgres container (section 1).
+

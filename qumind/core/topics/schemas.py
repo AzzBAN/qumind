@@ -2,22 +2,29 @@
 (spec §6.5 steps 4-5).
 
 The reply models are what the ``topic_extractor`` role is asked to produce (JSON-schema
-constrained decoding where the server supports it, always validated). Chunk ordinals in a
-reply are unverified: the extractor checks them against the chunks the model was shown.
+constrained decoding where the server supports it, always validated). ``topics_reply_model``
+builds the one sent for a call: its JSON Schema offers only the ordinals of the chunks shown.
+Chunk ordinals in a reply are still unverified: validation accepts any integer, and the
+extractor checks them against the chunks the model was shown.
 """
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Final
+from functools import lru_cache
+from types import GenericAlias
+from typing import Annotated, Any, Final
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, create_model
+from pydantic.config import JsonDict
 
 MIN_TOPICS: Final = 3
 MAX_TOPICS: Final = 10
 MAX_LABEL_CHARS: Final = 120
 MAX_DESCRIPTION_CHARS: Final = 400
+REPLY_MODEL_CACHE_SIZE: Final = 64
+CHUNK_ORDINALS_DESCRIPTION: Final = "Ids of the source blocks that cover this topic"
 
 _Label = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_LABEL_CHARS)
@@ -42,9 +49,7 @@ class ModelTopic(BaseModel):
 
     label: _Label = Field(description="Short noun phrase naming the topic")
     description: _Description = Field(description="One or two sentences saying what it covers")
-    chunk_ordinals: list[int] = Field(
-        min_length=1, description="Ids of the source blocks that cover this topic"
-    )
+    chunk_ordinals: list[int] = Field(min_length=1, description=CHUNK_ORDINALS_DESCRIPTION)
 
 
 class WindowTopics(BaseModel):
@@ -59,6 +64,51 @@ class DocumentTopics(WindowTopics):
     """Reply for a document extracted in a single call (3 to 10 topics)."""
 
     topics: list[ModelTopic] = Field(min_length=MIN_TOPICS, max_length=MAX_TOPICS)
+
+
+@lru_cache(maxsize=REPLY_MODEL_CACHE_SIZE)
+def topics_reply_model(base: type[WindowTopics], ordinals: tuple[int, ...]) -> type[WindowTopics]:
+    """``base`` whose JSON Schema offers only ``ordinals`` (the chunks shown) as chunk ids.
+
+    With constrained decoding the model then cannot cite a chunk it was not shown; without
+    it, a model that numbers its topics instead of citing source ids loses those topics, and
+    a short document can fail with ``too_few_topics``. Only the schema changes: validation
+    still accepts any integer, and the extractor drops unshown ordinals as before. The topic
+    count bounds and the reply-format name are those of ``base``.
+    """
+    if not ordinals:
+        msg = "a reply model needs at least one chunk ordinal"
+        raise ValueError(msg)
+    topic_model = create_model(
+        ModelTopic.__name__,
+        __base__=ModelTopic,
+        __module__=__name__,
+        chunk_ordinals=(
+            list[int],
+            Field(
+                min_length=1,
+                description=CHUNK_ORDINALS_DESCRIPTION,
+                json_schema_extra=_ordinal_enum(ordinals),
+            ),
+        ),
+    )
+    # Built at runtime (``list[<topic model>]``), so it is typed ``Any`` for create_model.
+    topics_type: Any = GenericAlias(list, (topic_model,))
+    return create_model(
+        base.__name__,  # also the response_format name: stable across ordinal sets
+        __base__=base,
+        __module__=__name__,
+        topics=(topics_type, base.model_fields["topics"]),
+    )
+
+
+def _ordinal_enum(ordinals: tuple[int, ...]) -> Callable[[JsonDict], None]:
+    def set_items(schema: JsonDict) -> None:
+        allowed: list[JsonValue] = [*ordinals]  # a fresh list per schema: callers may mutate it
+        schema["items"] = {"type": "integer", "enum": allowed}
+        schema["maxItems"] = len(ordinals)
+
+    return set_items
 
 
 class ExtractedTopic(BaseModel):

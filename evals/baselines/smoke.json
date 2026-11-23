@@ -3,8 +3,8 @@
   "run": {
     "suite": "smoke",
     "models": "fake",
-    "started_at": "2026-11-20T07:27:00.672370Z",
-    "duration_ms": 4002
+    "started_at": "2026-11-23T03:10:03.549477Z",
+    "duration_ms": 3660
   },
   "metrics": [
     {
@@ -155,6 +155,13 @@
       "tolerance": 50.0
     },
     {
+      "name": "indexing.estimated_input_tokens_per_document",
+      "description": "Gateway-estimated input tokens per indexed document, per role, for attempts the server did not measure (failed attempts, or a missing or all-zero usage).",
+      "unit": "tokens",
+      "direction": "informational",
+      "tolerance": 0.0
+    },
+    {
       "name": "topics.purity",
       "description": "Topic-document mentions that carry the topic's majority concept (no wrong merges).",
       "unit": "ratio",
@@ -275,28 +282,35 @@
     },
     {
       "name": "verifier.relied_on_validity",
-      "description": "Share of verifier outputs whose relied_on_chunk_ids stay within evidence (and non-empty when supported).",
+      "description": "Verifier outputs whose relied_on_chunk_ids stay within evidence.",
       "unit": "ratio",
       "direction": "higher_is_better",
       "tolerance": 0.0
     },
     {
       "name": "citations.validity_rate",
-      "description": "Share of generated items passing citation screening with valid task source_chunk_ids.",
+      "description": "Schema-valid generated items passing citation screening with valid task source_chunk_ids.",
       "unit": "ratio",
       "direction": "higher_is_better",
       "tolerance": 0.02
     },
     {
+      "name": "citations.schema_rejection_rate",
+      "description": "Model-emitted items rejected as schema_invalid, before any citation check.",
+      "unit": "ratio",
+      "direction": "lower_is_better",
+      "tolerance": 0.02
+    },
+    {
       "name": "citations.provenance_validity_rate",
-      "description": "Share of returned generation results whose source_chunk_ids, topic_ids, and document_keys match DB provenance.",
+      "description": "Returned results whose source_chunk_ids, topic_ids, and document_keys match DB.",
       "unit": "ratio",
       "direction": "higher_is_better",
       "tolerance": 0.0
     },
     {
       "name": "citations.screening_accuracy",
-      "description": "Accuracy of deterministic item screening across valid, uncited, outside-context, mixed (D42), and invalid-schema cases.",
+      "description": "Deterministic item screening accuracy across valid, uncited, and D42 mixed cases.",
       "unit": "ratio",
       "direction": "higher_is_better",
       "tolerance": 0.0
@@ -338,7 +352,7 @@
     },
     {
       "name": "similarity.empty_element_accepted",
-      "description": "1.0 when the active embedder accepts empty-string elements without 4xx rejection, else 0.0.",
+      "description": "1.0 when the active embedder accepts empty-string elements without 4xx, else 0.0.",
       "unit": "ratio",
       "direction": "informational",
       "tolerance": 0.0
@@ -349,6 +363,13 @@
       "unit": "tokens",
       "direction": "lower_is_better",
       "tolerance": 100.0
+    },
+    {
+      "name": "grounding.job_failure_rate",
+      "description": "Share of submitted pipeline jobs that ended failed (e.g. structured output still invalid after repair); their items are not scored.",
+      "unit": "ratio",
+      "direction": "lower_is_better",
+      "tolerance": 0.0
     },
     {
       "name": "grounding.latency_ms",
@@ -461,7 +482,7 @@
         "chunker": "fixed_window_reference",
         "language": "en"
       },
-      "value": 0.0498
+      "value": 0.0533
     },
     {
       "metric": "chunking.latency_ms_per_document",
@@ -469,7 +490,7 @@
         "chunker": "fixed_window_reference",
         "language": "id"
       },
-      "value": 0.0442
+      "value": 0.0449
     },
     {
       "metric": "chunking.latency_ms_per_document",
@@ -477,7 +498,7 @@
         "chunker": "structure_aware",
         "language": "en"
       },
-      "value": 0.5118
+      "value": 0.5447
     },
     {
       "metric": "chunking.latency_ms_per_document",
@@ -485,7 +506,7 @@
         "chunker": "structure_aware",
         "language": "id"
       },
-      "value": 0.4626
+      "value": 0.4758
     },
     {
       "metric": "chunking.over_max_rate",
@@ -918,6 +939,20 @@
       "value": 1.0
     },
     {
+      "metric": "citations.schema_rejection_rate",
+      "labels": {
+        "language": "en"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "citations.schema_rejection_rate",
+      "labels": {
+        "language": "id"
+      },
+      "value": 0.0
+    },
+    {
       "metric": "citations.screening_accuracy",
       "labels": {
         "language": "en"
@@ -1030,12 +1065,44 @@
       "value": 1.0
     },
     {
+      "metric": "grounding.job_failure_rate",
+      "labels": {
+        "language": "en",
+        "pipeline": "grounded_generation"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "grounding.job_failure_rate",
+      "labels": {
+        "language": "en",
+        "pipeline": "grounding_check"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "grounding.job_failure_rate",
+      "labels": {
+        "language": "id",
+        "pipeline": "grounded_generation"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "grounding.job_failure_rate",
+      "labels": {
+        "language": "id",
+        "pipeline": "grounding_check"
+      },
+      "value": 0.0
+    },
+    {
       "metric": "grounding.latency_ms",
       "labels": {
         "language": "en",
         "operation": "grounded_generation"
       },
-      "value": 47.5132
+      "value": 53.4943
     },
     {
       "metric": "grounding.latency_ms",
@@ -1043,7 +1110,7 @@
         "language": "en",
         "operation": "grounding_check"
       },
-      "value": 78.491
+      "value": 77.2954
     },
     {
       "metric": "grounding.latency_ms",
@@ -1051,7 +1118,7 @@
         "language": "en",
         "operation": "similarity"
       },
-      "value": 10.2166
+      "value": 10.787
     },
     {
       "metric": "grounding.latency_ms",
@@ -1059,7 +1126,7 @@
         "language": "id",
         "operation": "grounded_generation"
       },
-      "value": 45.0079
+      "value": 37.173
     },
     {
       "metric": "grounding.latency_ms",
@@ -1067,7 +1134,7 @@
         "language": "id",
         "operation": "grounding_check"
       },
-      "value": 63.9363
+      "value": 63.9799
     },
     {
       "metric": "grounding.latency_ms",
@@ -1075,7 +1142,7 @@
         "language": "id",
         "operation": "similarity"
       },
-      "value": 10.3294
+      "value": 10.8168
     },
     {
       "metric": "grounding.tokens_per_job",
@@ -1083,7 +1150,7 @@
         "language": "en",
         "pipeline": "grounded_generation"
       },
-      "value": 973.6667
+      "value": 1221.6667
     },
     {
       "metric": "grounding.tokens_per_job",
@@ -1091,7 +1158,7 @@
         "language": "en",
         "pipeline": "grounding_check"
       },
-      "value": 4580.0
+      "value": 7556.0
     },
     {
       "metric": "grounding.tokens_per_job",
@@ -1099,7 +1166,7 @@
         "language": "id",
         "pipeline": "grounded_generation"
       },
-      "value": 1000.6667
+      "value": 1248.6667
     },
     {
       "metric": "grounding.tokens_per_job",
@@ -1107,7 +1174,7 @@
         "language": "id",
         "pipeline": "grounding_check"
       },
-      "value": 4672.0
+      "value": 7648.0
     },
     {
       "metric": "indexing.chunk_count",
@@ -1122,6 +1189,38 @@
         "language": "id"
       },
       "value": 10.0
+    },
+    {
+      "metric": "indexing.estimated_input_tokens_per_document",
+      "labels": {
+        "language": "en",
+        "role": "embedder"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "indexing.estimated_input_tokens_per_document",
+      "labels": {
+        "language": "en",
+        "role": "topic_extractor"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "indexing.estimated_input_tokens_per_document",
+      "labels": {
+        "language": "id",
+        "role": "embedder"
+      },
+      "value": 0.0
+    },
+    {
+      "metric": "indexing.estimated_input_tokens_per_document",
+      "labels": {
+        "language": "id",
+        "role": "topic_extractor"
+      },
+      "value": 0.0
     },
     {
       "metric": "indexing.failed_document_rate",
@@ -1142,14 +1241,14 @@
       "labels": {
         "language": "en"
       },
-      "value": 54.0733
+      "value": 53.4634
     },
     {
       "metric": "indexing.latency_ms_per_document",
       "labels": {
         "language": "id"
       },
-      "value": 54.2247
+      "value": 55.5493
     },
     {
       "metric": "indexing.model_tokens_per_document",
@@ -1203,7 +1302,7 @@
         "language": "en",
         "strategy": "coverage"
       },
-      "value": 5.1656
+      "value": 5.3127
     },
     {
       "metric": "retrieval.latency_ms",
@@ -1211,7 +1310,7 @@
         "language": "en",
         "strategy": "targeted"
       },
-      "value": 4.4282
+      "value": 4.483
     },
     {
       "metric": "retrieval.latency_ms",
@@ -1219,7 +1318,7 @@
         "language": "id",
         "strategy": "coverage"
       },
-      "value": 5.4022
+      "value": 4.146
     },
     {
       "metric": "retrieval.latency_ms",
@@ -1227,7 +1326,7 @@
         "language": "id",
         "strategy": "targeted"
       },
-      "value": 4.1626
+      "value": 4.0826
     },
     {
       "metric": "similarity.distinct_mean",

@@ -8,7 +8,7 @@ from typing import Any, cast
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from qumind.core.config import ModelRole
+from qumind.core.config import DEFAULT_JOB_LEASE_GRACE_S, ModelRole
 from qumind.core.jobs.errors import (
     ContentNotReady,
     InvalidJobTransition,
@@ -27,6 +27,8 @@ from qumind.core.tenancy.errors import NamespacePurging
 NS = uuid.uuid4()
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 TIMEOUT_S = 60.0
+LEASE_GRACE_S = DEFAULT_JOB_LEASE_GRACE_S
+LEASE_S = TIMEOUT_S + LEASE_GRACE_S
 MAX_ATTEMPTS = 3
 DELAYS = RetryDelays(base_s=7.0, max_s=100.0, jitter=lambda _: 0.0)
 
@@ -126,6 +128,7 @@ def _runner(
     *,
     status: FakeStatus | None = None,
     now: datetime = NOW,
+    lease_grace_s: float = LEASE_GRACE_S,
 ) -> JobRunner:
     registry = PipelineRegistry()
     registry.register(PipelineRegistration(name="t", input_schema=In, output_schema=Out, run=run))
@@ -146,6 +149,7 @@ def _runner(
         namespace_status=purge,
         max_attempts=MAX_ATTEMPTS,
         timeout_s=TIMEOUT_S,
+        lease_grace_s=lease_grace_s,
         retry_delays=DELAYS,
         clock=lambda: now,
     )
@@ -287,10 +291,44 @@ async def test_attempt_within_lease_is_skipped_as_still_running() -> None:
     assert lc.calls == []
 
 
+async def test_attempt_within_timeout_plus_lease_grace_is_not_reclaimed() -> None:
+    lc = FakeLifecycle(_job(JobStatus.RUNNING, attempts=1, started_at=NOW))
+
+    outcome = await _runner(lc, _double, now=NOW + timedelta(seconds=LEASE_S - 1)).run(
+        NS, lc.job.id
+    )
+
+    assert outcome is RunOutcome.SKIPPED
+    assert lc.calls == []
+
+
+async def test_default_lease_grace_s_matches_sweep_default() -> None:
+    lc = FakeLifecycle(_job(JobStatus.RUNNING, attempts=1, started_at=NOW))
+    registry = PipelineRegistry()
+    registry.register(
+        PipelineRegistration(name="t", input_schema=In, output_schema=Out, run=_double)
+    )
+    runner = JobRunner(
+        jobs=lc,
+        registry=registry,
+        contexts=lambda ns, job, attempt: cast(PipelineContext, object()),
+        namespace_status=FakeStatus(),
+        max_attempts=MAX_ATTEMPTS,
+        timeout_s=TIMEOUT_S,
+        retry_delays=DELAYS,
+        clock=lambda: NOW + timedelta(seconds=TIMEOUT_S + DEFAULT_JOB_LEASE_GRACE_S - 1),
+    )
+
+    outcome = await runner.run(NS, lc.job.id)
+
+    assert outcome is RunOutcome.SKIPPED
+    assert lc.calls == []
+
+
 async def test_attempt_past_lease_is_treated_as_stopped() -> None:
     lc = FakeLifecycle(_job(JobStatus.RUNNING, attempts=1, started_at=NOW))
 
-    outcome = await _runner(lc, _double, now=NOW + timedelta(seconds=TIMEOUT_S + 1)).run(
+    outcome = await _runner(lc, _double, now=NOW + timedelta(seconds=LEASE_S + 1)).run(
         NS, lc.job.id
     )
 
@@ -299,10 +337,34 @@ async def test_attempt_past_lease_is_treated_as_stopped() -> None:
     assert lc.job.attempts == 2
 
 
+async def test_attempt_claim_honors_custom_lease_grace_s() -> None:
+    custom_grace_s = 15.0
+    still_within = FakeLifecycle(_job(JobStatus.RUNNING, attempts=1, started_at=NOW))
+    past_lease = FakeLifecycle(_job(JobStatus.RUNNING, attempts=1, started_at=NOW))
+
+    skipped = await _runner(
+        still_within,
+        _double,
+        now=NOW + timedelta(seconds=TIMEOUT_S + custom_grace_s - 1),
+        lease_grace_s=custom_grace_s,
+    ).run(NS, still_within.job.id)
+    reclaimed = await _runner(
+        past_lease,
+        _double,
+        now=NOW + timedelta(seconds=TIMEOUT_S + custom_grace_s + 1),
+        lease_grace_s=custom_grace_s,
+    ).run(NS, past_lease.job.id)
+
+    assert skipped is RunOutcome.SKIPPED
+    assert still_within.calls == []
+    assert reclaimed is RunOutcome.SUCCEEDED
+    assert past_lease.calls == ["requeue", "start", "succeed"]
+
+
 async def test_stopped_attempts_past_the_limit_fail_the_job() -> None:
     lc = FakeLifecycle(_job(JobStatus.RUNNING, attempts=MAX_ATTEMPTS, started_at=NOW))
 
-    outcome = await _runner(lc, _double, now=NOW + timedelta(seconds=TIMEOUT_S + 1)).run(
+    outcome = await _runner(lc, _double, now=NOW + timedelta(seconds=LEASE_S + 1)).run(
         NS, lc.job.id
     )
 
@@ -413,7 +475,7 @@ async def test_lost_claim_race_is_skipped() -> None:
 
     lc.requeue = racing_requeue  # type: ignore[method-assign]  # test double
 
-    outcome = await _runner(lc, _double, now=NOW + timedelta(seconds=TIMEOUT_S + 1)).run(
+    outcome = await _runner(lc, _double, now=NOW + timedelta(seconds=LEASE_S + 1)).run(
         NS, lc.job.id
     )
 
