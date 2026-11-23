@@ -3,8 +3,8 @@
 # verify prompt, so that bundle is listed too (spec D41): prompt_version covers every prompt a
 # job used. Changing a listed version means bumping this bundle and running the eval smoke suite.
 bundle: grounded_generation
-version: 1
+version: 2
 prompts:
   generate: 1
 bundles:
-  grounding_check: 1
+  grounding_check: 2

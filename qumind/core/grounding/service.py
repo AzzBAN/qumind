@@ -59,7 +59,7 @@ __all__ = [
 PROMPT_PACKAGE: Final = "qumind.core.grounding"
 PROMPT_NAME: Final = "verify_claim"
 # Must equal the manifest's ref: bumping the bundle is a reviewed code change (and an eval run).
-PROMPT_VERSION: Final = "grounding_check.v1"
+PROMPT_VERSION: Final = "grounding_check.v2"
 CLAIM_SOURCE_ID: Final = "claim"
 DEFAULT_VERIFIER_MAX_OUTPUT_TOKENS: Final = 512
 VERIFIER_TEMPERATURE: Final = 0.0

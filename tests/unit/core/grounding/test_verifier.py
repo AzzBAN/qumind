@@ -27,7 +27,7 @@ from qumind.core.grounding.service import (
 from qumind.core.llm.errors import PromptFileInvalid, StructuredOutputError
 from qumind.core.llm.gateway import ModelGateway
 from qumind.core.llm.prompt_manifest import PromptManifest
-from qumind.core.llm.prompts import SOURCE_SAFETY_PREAMBLE
+from qumind.core.llm.prompts import SOURCE_SAFETY_PREAMBLE, PromptLibrary
 from tests.fakes.model_server import FakeModelServer, SchemaViolation
 from tests.fakes.responders import SchemaResponder, parse_source_blocks
 from tests.fakes.verifier import VerifierResponder
@@ -269,6 +269,16 @@ async def test_reply_schema_offers_only_shown_labels(
     }
 
 
+async def test_reply_schema_asks_for_the_reason_before_the_verdict(
+    server: FakeModelServer, gateway: ModelGateway, recorder: RecordingRecorder
+) -> None:
+    await GroundingVerifier().verify(gateway, "Water boils", [BOILING, OCEAN], recorder=recorder)
+
+    schema = server.requests[0].body["response_format"]["json_schema"]["schema"]
+    assert list(schema["properties"]) == ["reason", "verdict", "relied_on_source_ids"]
+    assert schema["required"] == ["reason", "verdict", "relied_on_source_ids"]
+
+
 def test_reply_model_is_cached_per_evidence_count() -> None:
     assert verifier_reply_model(3) is verifier_reply_model(3)
     assert verifier_reply_model(3) is not verifier_reply_model(2)
@@ -350,14 +360,23 @@ async def test_verdict_result_is_a_frozen_value() -> None:
 
 
 def test_prompt_version_names_the_shipped_bundle() -> None:
-    assert GroundingVerifier().prompt_version == PROMPT_VERSION == "grounding_check.v1"
+    assert GroundingVerifier().prompt_version == PROMPT_VERSION == "grounding_check.v2"
+
+
+def test_shipped_bundle_selects_verify_claim_v2_and_keeps_v1_on_disk() -> None:
+    committed = PromptManifest.from_package("qumind.core.grounding")
+    library = PromptLibrary.from_package("qumind.core.grounding")
+
+    assert committed.prompts == {"verify_claim": 2}
+    assert committed.resolve(library)["verify_claim"].ref == "verify_claim.v2"
+    assert library.get("verify_claim", 1).ref == "verify_claim.v1"  # earlier bundles stay readable
 
 
 @pytest.mark.parametrize(
     "manifest",
     [
-        PromptManifest(bundle="grounding_check", version=2, prompts={"verify_claim": 1}),
-        PromptManifest(bundle="other_bundle", version=1, prompts={"verify_claim": 1}),
+        PromptManifest(bundle="grounding_check", version=3, prompts={"verify_claim": 2}),
+        PromptManifest(bundle="other_bundle", version=2, prompts={"verify_claim": 2}),
     ],
     ids=["version", "bundle"],
 )

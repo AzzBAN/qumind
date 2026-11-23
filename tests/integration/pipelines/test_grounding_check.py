@@ -176,7 +176,7 @@ async def test_run_against_database_returns_verdicts_and_meters_the_verifier(
     [result] = output.items
     assert (result.item_key, result.verdict) == ("i1", "supported")
     assert result.relied_on_chunk_ids == (own.chunk_ids[0],)
-    assert output.prompt_version == "grounding_check.v1"
+    assert output.prompt_version == "grounding_check.v2"
     assert [e.role for e in recorder.events] == [ModelRole.VERIFIER]
 
 
