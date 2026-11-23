@@ -13,7 +13,9 @@ Every model call in Qumind goes through ``ModelGateway`` by role (spec §6.9). F
 - every attempt, including failed and cancelled ones, is reported to the ``UsageRecorder``.
   Attempts without server ``usage`` carry ``estimated_input_tokens`` from the injected
   ``TokenEstimator`` (over the message contents, or the batch texts for embeddings); measured
-  attempts never carry an estimate and never call the estimator.
+  attempts never carry an estimate and never call the estimator. A ``usage`` that reports
+  zero prompt tokens for non-empty input counts as absent: some servers answer embeddings
+  with an all-zero ``usage`` instead of omitting it.
   A recorder failure fails the call, except on a cancelled attempt: there it is logged and
   the ``CancelledError`` keeps propagating, so ``asyncio.timeout`` and ``TaskGroup`` work.
 
@@ -306,6 +308,7 @@ class ModelGateway:
         usage: TokenUsage | None,
         duration_ms: int,
     ) -> None:
+        measured = _measured_usage(usage, call.input_texts)
         event = ModelCallUsage(
             call_id=call.call_id,
             role=call.role,
@@ -313,12 +316,12 @@ class ModelGateway:
             operation=call.operation,
             attempt=attempt,
             outcome=outcome,
-            input_tokens=usage.prompt_tokens if usage else 0,
-            output_tokens=usage.completion_tokens if usage else 0,
+            input_tokens=measured.prompt_tokens if measured else 0,
+            output_tokens=measured.completion_tokens if measured else 0,
             duration_ms=duration_ms,
             status_code=status_code,
-            has_server_usage=usage is not None,
-            estimated_input_tokens=None if usage is not None else self._estimate_input(call),
+            has_server_usage=measured is not None,
+            estimated_input_tokens=None if measured is not None else self._estimate_input(call),
         )
         if not event.is_success:
             _log_failed_attempt(event)
@@ -329,6 +332,17 @@ class ModelGateway:
 
 
 # --- helpers ----------------------------------------------------------------------------
+
+
+def _measured_usage(usage: TokenUsage | None, input_texts: Sequence[str]) -> TokenUsage | None:
+    """The server's ``usage`` when it is a measurement, else ``None``.
+
+    Zero prompt tokens for non-empty input is not one: the server did not count. The whole
+    ``usage`` is then dropped, so measured and estimated tokens are never mixed in one event.
+    """
+    if usage is None or (usage.prompt_tokens == 0 and any(input_texts)):
+        return None
+    return usage
 
 
 def _is_transient(error: BaseException) -> bool:

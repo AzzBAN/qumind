@@ -1,7 +1,8 @@
 """Input-token estimates for attempts the server did not measure (plan B6, D12).
 
 Measured tokens always come from the server's ``usage`` field. When an attempt has none (a
-failed, cancelled, or malformed attempt, or a server that omits ``usage``), the gateway fills
+failed, cancelled, or malformed attempt, a server that omits ``usage``, or one that reports
+zero prompt tokens for non-empty input), the gateway fills
 ``ModelCallUsage.estimated_input_tokens`` with a ``TokenEstimator`` so metering can still
 account for the prompt the server probably processed.
 

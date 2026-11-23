@@ -1,4 +1,4 @@
-"""Input-token estimates: only on attempts without server usage, never on measured ones."""
+"""Input-token estimates: only on attempts without usable server usage, never on measured ones."""
 
 import asyncio
 from dataclasses import dataclass, field
@@ -15,6 +15,7 @@ from qumind.core.usage_types import AttemptOutcome
 from tests.fakes.model_server import FakeModelServer, HttpError, Timeout
 from tests.unit.core.llm.conftest import (
     EMBEDDER_MODEL,
+    EMBEDDING_DIMENSIONS,
     GENERATOR_MODEL,
     NO_JITTER_RETRY,
     RecordingRecorder,
@@ -113,6 +114,70 @@ async def test_success_without_server_usage_carries_an_estimate(
         False,
     )
     assert event.estimated_input_tokens == len(SYSTEM_TEXT) + len(USER_TEXT)
+
+
+def embeddings_body(count: int, *, prompt_tokens: int) -> dict[str, object]:
+    data = [{"index": i, "embedding": [0.0] * EMBEDDING_DIMENSIONS} for i in range(count)]
+    return {"data": data, "usage": {"prompt_tokens": prompt_tokens, "total_tokens": prompt_tokens}}
+
+
+async def test_zero_prompt_tokens_for_non_empty_embed_input_is_estimated(
+    recorder: RecordingRecorder,
+) -> None:
+    async with mock_client(embeddings_body(len(BATCH), prompt_tokens=0)) as client:
+        gateway = make_gateway(client, token_estimator=CountingEstimator())
+
+        await gateway.embed(BATCH, recorder=recorder)
+
+    (event,) = recorder.events
+    assert event.outcome is AttemptOutcome.SUCCEEDED
+    assert (event.input_tokens, event.output_tokens, event.has_server_usage) == (0, 0, False)
+    assert event.estimated_input_tokens == sum(len(t) for t in BATCH)
+
+
+async def test_zero_prompt_tokens_for_non_empty_chat_input_is_estimated(
+    recorder: RecordingRecorder,
+) -> None:
+    body = {
+        "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 5},
+    }
+    async with mock_client(body) as client:
+        gateway = make_gateway(client, token_estimator=CountingEstimator())
+
+        await gateway.chat(ModelRole.GENERATOR, MESSAGES, recorder=recorder)
+
+    (event,) = recorder.events
+    assert (event.input_tokens, event.output_tokens, event.has_server_usage) == (0, 0, False)
+    assert event.estimated_input_tokens == len(SYSTEM_TEXT) + len(USER_TEXT)
+
+
+async def test_non_zero_prompt_tokens_stay_measured(recorder: RecordingRecorder) -> None:
+    estimator = CountingEstimator()
+    async with mock_client(embeddings_body(len(BATCH), prompt_tokens=7)) as client:
+        gateway = make_gateway(client, token_estimator=estimator)
+
+        await gateway.embed(BATCH, recorder=recorder)
+
+    (event,) = recorder.events
+    assert (event.input_tokens, event.has_server_usage) == (7, True)
+    assert event.estimated_input_tokens is None
+    assert estimator.texts == []
+
+
+async def test_zero_prompt_tokens_for_empty_input_stay_measured(
+    recorder: RecordingRecorder,
+) -> None:
+    estimator = CountingEstimator()
+    async with mock_client(embeddings_body(2, prompt_tokens=0)) as client:
+        gateway = make_gateway(client, token_estimator=estimator)
+
+        await gateway.embed(("", ""), recorder=recorder)
+
+    (event,) = recorder.events
+    assert (event.input_tokens, event.has_server_usage) == (0, True)
+    assert event.estimated_input_tokens is None
+    assert estimator.texts == []
 
 
 @pytest.mark.parametrize(
