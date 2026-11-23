@@ -7,13 +7,23 @@ For each required language (``en``, ``id``):
    precision/recall, contradiction recall, verdict accuracy, hostile-claim rejection, relied-on
    validity, tokens per job (from ``usage_event``), and latency.
 3. Run deterministic D42 screening over ``citation_cases`` and live ``grounded_generation`` jobs
-   over ``generation_tasks`` to measure citation validity, DB provenance validity, tokens per
-   job, and latency.
+   over ``generation_tasks`` to measure citation validity, schema rejections (reported apart,
+   so a ``schema_invalid`` item is not read as a citation failure), DB provenance validity,
+   tokens per job, and latency.
 4. Score ``similarity_pairs.json`` through ``SimilarityOperations`` (``SimilarityService`` +
    ``Embedder`` + ``RequestUsage`` metering) and probe empty-string ``""`` element behavior.
+
+A pipeline job that runs and ends ``failed`` (for example ``structured_output_invalid`` from a
+weak local model) is a quality result, not a harness error: it counts toward
+``grounding.job_failure_rate`` (per pipeline, emitted every run) and its items are not scored.
+Item metrics, tokens, and latency cover succeeded jobs only and are omitted when none
+succeeded. Queue drain failures, succeeded jobs without output, and unexpected job states
+still raise ``EvalError``.
 """
 
 import asyncio
+import re
+import sys
 import time
 import uuid
 from collections import defaultdict
@@ -76,6 +86,8 @@ _SIMILARITY_BATCH_SIZE = 10
 _MS_PER_SECOND = 1000
 _VERIFIER_REJECTED = frozenset({"unsupported", "insufficient"})
 _CITATION_REJECTED = frozenset({"uncited", "citation_outside_context"})
+_ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_UNKNOWN_ERROR_CODE = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,13 +192,34 @@ async def _index_grounding_collection(
     return collection_key, served_by_id, _resolve_passages(bundle.passages, served_by_id)
 
 
+@dataclass(frozen=True, slots=True)
+class _JobSucceeded:
+    output: Mapping[str, object]
+    tokens: int
+    elapsed_ms: float
+
+
+@dataclass(frozen=True, slots=True)
+class _JobFailed:
+    error_code: str
+
+
+def _error_code(error: Mapping[str, object] | None) -> str:
+    """The job's snake_case error code only; never its message (it may echo model output)."""
+    code = error.get("code") if error else None
+    if isinstance(code, str) and _ERROR_CODE.fullmatch(code):
+        return code
+    return _UNKNOWN_ERROR_CODE
+
+
 async def _run_job(
     stack: EvalStack,
     *,
     pipeline: str,
+    language: str,
     idempotency_key: str,
     job_input: Mapping[str, object],
-) -> tuple[object, int, float]:
+) -> _JobSucceeded | _JobFailed:
     app = stack.client_app_id
     started = time.perf_counter()
     submitted = await stack.runtime.jobs.submit(
@@ -201,10 +234,17 @@ async def _run_job(
     if drain.failed:
         raise EvalError(f"{pipeline} queue drain failed: {drain.failed}")
     detail = await stack.runtime.jobs.get(app, NAMESPACE_KEY, submitted.job.id)
-    if detail.job.status is not JobStatus.SUCCEEDED or detail.job.output is None:
-        raise EvalError(f"{pipeline} job did not succeed: {detail.job.status}")
+    status = detail.job.status
+    if status is JobStatus.FAILED:
+        code = _error_code(detail.job.error)
+        sys.stderr.write(f"eval: {pipeline} job failed (language={language}, code={code})\n")
+        return _JobFailed(error_code=code)
+    if status is not JobStatus.SUCCEEDED:
+        raise EvalError(f"{pipeline} job ended in an unexpected state: {status}")
+    if detail.job.output is None:
+        raise EvalError(f"{pipeline} job succeeded without output")
     tokens = detail.usage.input_tokens + detail.usage.output_tokens
-    return detail.job.output, tokens, elapsed_ms
+    return _JobSucceeded(output=detail.job.output, tokens=tokens, elapsed_ms=elapsed_ms)
 
 
 async def _measure_verifier(
@@ -217,11 +257,13 @@ async def _measure_verifier(
     outcomes: list[ClaimOutcome] = []
     tokens_per_job: list[float] = []
     latencies: list[float] = []
+    failed_jobs = 0
     for start in range(0, len(bundle.claims), DEFAULT_MAX_ITEMS):
         batch = bundle.claims[start : start + DEFAULT_MAX_ITEMS]
-        raw_output, tokens, elapsed_ms = await _run_job(
+        run = await _run_job(
             stack,
             pipeline="grounding_check",
+            language=bundle.language,
             idempotency_key=f"eval-gc-{bundle.language}-{start}-{uuid.uuid4()}",
             job_input={
                 "collection_keys": [collection_key],
@@ -237,9 +279,12 @@ async def _measure_verifier(
                 ],
             },
         )
-        tokens_per_job.append(float(tokens))
-        latencies.append(elapsed_ms)
-        parsed = GroundingCheckOutput.model_validate(raw_output)
+        if isinstance(run, _JobFailed):
+            failed_jobs += 1
+            continue
+        tokens_per_job.append(float(run.tokens))
+        latencies.append(run.elapsed_ms)
+        parsed = GroundingCheckOutput.model_validate(run.output)
         for claim, result in zip(batch, parsed.items, strict=True):
             predicted = Verdict(result.verdict)
             expected_cids = {passage_to_chunk[pid] for pid in claim.evidence_passage_ids}
@@ -254,6 +299,14 @@ async def _measure_verifier(
                     relied_on_valid=relied_valid,
                 )
             )
+    submitted_jobs = failed_jobs + len(tokens_per_job)
+    out.add(
+        "grounding.job_failure_rate",
+        rate(failed_jobs, submitted_jobs, empty=0.0),
+        pipeline="grounding_check",
+    )
+    if not outcomes:
+        return  # every job failed: no verdicts to score, and 0.0 would read as a measurement
     vm = verifier_metrics(outcomes)
     out.add("verifier.precision", vm.precision)
     out.add("verifier.recall", vm.recall)
@@ -280,12 +333,14 @@ async def _measure_citations(
     observations: list[GenerationObservation] = []
     tokens_per_job: list[float] = []
     latencies: list[float] = []
+    failed_jobs = 0
     for task_fix in bundle.generation_tasks:
         task_cids = tuple(passage_to_chunk[pid] for pid in task_fix.evidence_passage_ids)
         task_cid_set = set(task_cids)
-        raw_output, tokens, elapsed_ms = await _run_job(
+        run = await _run_job(
             stack,
             pipeline="grounded_generation",
+            language=bundle.language,
             idempotency_key=f"eval-gg-{bundle.language}-{task_fix.id}-{uuid.uuid4()}",
             job_input={
                 "collection_keys": [collection_key],
@@ -301,9 +356,12 @@ async def _measure_citations(
                 "verification": task_fix.verification,
             },
         )
-        tokens_per_job.append(float(tokens))
-        latencies.append(elapsed_ms)
-        parsed = GroundedGenerationOutput.model_validate(raw_output)
+        if isinstance(run, _JobFailed):
+            failed_jobs += 1
+            continue
+        tokens_per_job.append(float(run.tokens))
+        latencies.append(run.elapsed_ms)
+        parsed = GroundedGenerationOutput.model_validate(run.output)
         (task_result,) = parsed.tasks
         valid_citations = 0
         valid_provenance = 0
@@ -338,9 +396,18 @@ async def _measure_citations(
                 schema_rejected=sum(r.reason == "schema_invalid" for r in task_result.rejected),
             )
         )
+    submitted_jobs = failed_jobs + len(tokens_per_job)
+    out.add(
+        "grounding.job_failure_rate",
+        rate(failed_jobs, submitted_jobs, empty=0.0),
+        pipeline="grounded_generation",
+    )
+    if not observations:
+        return  # every job failed: no generated items to score
     cm = citation_metrics(observations)
     out.add("citations.validity_rate", cm.validity_rate)
     out.add("citations.provenance_validity_rate", cm.provenance_validity_rate)
+    out.add("citations.schema_rejection_rate", cm.schema_rejection_rate)
     out.add("grounding.tokens_per_job", mean(tokens_per_job), pipeline="grounded_generation")
     out.add("grounding.latency_ms", mean(latencies), operation="grounded_generation")
 

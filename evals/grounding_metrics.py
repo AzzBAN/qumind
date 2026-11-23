@@ -69,9 +69,16 @@ GROUNDING_METRICS: tuple[MetricSpec, ...] = (
     ),
     _spec(
         "citations.validity_rate",
-        "Generated items passing citation screening with valid task source_chunk_ids.",
+        "Schema-valid generated items passing citation screening with valid task source_chunk_ids.",
         "ratio",
         _HIGHER,
+        _RATE_TOLERANCE,
+    ),
+    _spec(
+        "citations.schema_rejection_rate",
+        "Model-emitted items rejected as schema_invalid, before any citation check.",
+        "ratio",
+        _LOWER,
         _RATE_TOLERANCE,
     ),
     _spec(
@@ -138,6 +145,14 @@ GROUNDING_METRICS: tuple[MetricSpec, ...] = (
         _TOKEN_TOLERANCE,
     ),
     _spec(
+        "grounding.job_failure_rate",
+        "Share of submitted pipeline jobs that ended failed (e.g. structured output still "
+        "invalid after repair); their items are not scored.",
+        "ratio",
+        _LOWER,
+        0.0,
+    ),
+    _spec(
         "grounding.latency_ms",
         "Mean wall-clock duration per job or similarity scoring call.",
         "ms",
@@ -179,6 +194,7 @@ class GenerationObservation:
 class CitationMetrics:
     validity_rate: float
     provenance_validity_rate: float
+    schema_rejection_rate: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,24 +239,30 @@ def verifier_metrics(outcomes: Sequence[ClaimOutcome]) -> VerifierMetrics:
     )
 
 
-def citation_validity_rate(valid_cited_items: int, total_emitted_items: int) -> float:
-    """Share of model-emitted items with valid citations; 0.0 when no items were emitted."""
-    return rate(valid_cited_items, total_emitted_items, empty=0.0)
+def citation_validity_rate(valid_cited_items: int, screened_items: int) -> float:
+    """Share of citation-screened items with valid citations; 0.0 when none was screened."""
+    return rate(valid_cited_items, screened_items, empty=0.0)
 
 
 def citation_metrics(observations: Sequence[GenerationObservation]) -> CitationMetrics:
-    """Pooled citation validity (including items that passed citation checks before verifier)
-    and returned DB provenance validity across generation tasks."""
+    """Pooled citation validity, schema rejections, and returned DB provenance validity.
+
+    A ``schema_invalid`` item is dropped before its citations are looked at, so it counts in
+    ``schema_rejection_rate`` (over every emitted item) and not against ``validity_rate``
+    (over the items that reached citation screening, including those the verifier rejected
+    afterwards).
+    """
     valid_citations = sum(o.returned_valid_citations + o.verifier_rejected for o in observations)
-    total_emitted = sum(
-        o.returned_total + o.verifier_rejected + o.citation_rejected + o.schema_rejected
-        for o in observations
+    screened = sum(
+        o.returned_total + o.verifier_rejected + o.citation_rejected for o in observations
     )
+    schema_rejected = sum(o.schema_rejected for o in observations)
     valid_provenance = sum(o.returned_valid_provenance for o in observations)
     total_returned = sum(o.returned_total for o in observations)
     return CitationMetrics(
-        validity_rate=citation_validity_rate(valid_citations, total_emitted),
+        validity_rate=citation_validity_rate(valid_citations, screened),
         provenance_validity_rate=rate(valid_provenance, total_returned, empty=0.0),
+        schema_rejection_rate=rate(schema_rejected, screened + schema_rejected, empty=0.0),
     )
 
 
