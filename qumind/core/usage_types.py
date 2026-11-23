@@ -33,8 +33,9 @@ class ModelCallUsage:
     """One attempt of one model call.
 
     ``call_id`` groups the attempts of a logical call (``attempt`` is 1-based within it).
-    Tokens come from the server's ``usage`` field; when it is absent (any failed attempt, or
-    a server that omits it) they are 0 and ``has_server_usage`` is ``False``, and
+    Tokens come from the server's ``usage`` field; when it is absent (any failed attempt, a
+    server that omits it, or one that reports zero prompt tokens for non-empty input) they
+    are 0 and ``has_server_usage`` is ``False``, and
     ``estimated_input_tokens`` carries the gateway's estimate of the prompt instead. Measured
     and estimated tokens are never mixed: an estimate is only allowed without server usage,
     and must be non-negative (mirrors the ``usage_event`` CHECK constraints). ``duration_ms``
