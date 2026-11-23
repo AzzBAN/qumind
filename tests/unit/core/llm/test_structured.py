@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 import pytest
-from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
+from pydantic import BaseModel, ConfigDict, Field, RootModel, create_model, field_validator
 from structlog.testing import capture_logs
 
 from qumind.core.config import ModelRole, StructuredOutputMode
@@ -14,6 +14,7 @@ from qumind.core.llm.errors import (
     ModelResponseInvalid,
     StructuredOutputError,
 )
+from qumind.core.llm.gateway import ModelGateway
 from qumind.core.llm.schemas import ChatMessage
 from qumind.core.llm.structured import (
     MAX_ERROR_MESSAGE_CHARS,
@@ -416,3 +417,231 @@ async def test_user_placement_adds_a_user_turn_when_the_last_message_is_not_from
     sent = messages_of(body)
     assert [m["role"] for m in sent] == ["system", "user"]
     assert sent[0]["content"] == SYSTEM_TEXT
+
+
+# --- root shape sentence (none / json_object modes only) --------------------------------
+
+FINDING_ROOT_SENTENCE = (
+    "The reply must be one JSON object (not an array) with these top-level keys:"
+    " `summary`, `source_chunk_ids`, `count`."
+)
+ROOT_SENTENCE_PREFIX = "The reply must be one JSON"
+UNCONSTRAINED_MODES = [StructuredOutputMode.JSON_OBJECT, StructuredOutputMode.NONE]
+
+
+class PartlyOptional(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    summary: str
+    note: str | None = None
+
+
+class FindingList(RootModel[list[Finding]]):
+    pass
+
+
+class WrappedFinding(RootModel[Finding]):
+    pass
+
+
+def unconstrained_gateway(client: httpx.AsyncClient, mode: StructuredOutputMode) -> ModelGateway:
+    return make_gateway(
+        client, default_models(generator=role(GENERATOR_MODEL, structured_output=mode))
+    )
+
+
+@pytest.mark.parametrize("mode", UNCONSTRAINED_MODES)
+async def test_schema_instruction_states_the_root_object_and_its_keys_after_the_schema(
+    server: FakeModelServer,
+    client: httpx.AsyncClient,
+    recorder: RecordingRecorder,
+    mode: StructuredOutputMode,
+) -> None:
+    server.script(GENERATOR_MODEL, VALID_REPLY)
+    gateway = unconstrained_gateway(client, mode)
+
+    await generate_structured(gateway, Finding, MESSAGES, ModelRole.GENERATOR, recorder=recorder)
+
+    system = messages_of(chat_bodies(server)[0])[0]["content"]
+    schema_text = json.dumps(Finding.model_json_schema(), sort_keys=True)
+    assert system.startswith(SYSTEM_TEXT)
+    assert system.endswith(f"{schema_text}\n{FINDING_ROOT_SENTENCE}")
+    assert system.count(ROOT_SENTENCE_PREFIX) == 1
+
+
+async def test_json_schema_mode_adds_no_root_shape_sentence(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    server.script(GENERATOR_MODEL, VALID_REPLY)
+    gateway = make_gateway(client)
+
+    await generate_structured(gateway, Finding, MESSAGES, ModelRole.GENERATOR, recorder=recorder)
+
+    sent = messages_of(chat_bodies(server)[0])
+    assert sent == [m.model_dump() for m in MESSAGES]
+    assert all(ROOT_SENTENCE_PREFIX not in m["content"] for m in sent)
+
+
+@pytest.mark.parametrize("mode", UNCONSTRAINED_MODES)
+async def test_user_placement_puts_the_root_shape_sentence_in_the_user_turn_only(
+    server: FakeModelServer,
+    client: httpx.AsyncClient,
+    recorder: RecordingRecorder,
+    mode: StructuredOutputMode,
+) -> None:
+    server.script(GENERATOR_MODEL, VALID_REPLY)
+    gateway = unconstrained_gateway(client, mode)
+
+    await generate_structured(
+        gateway,
+        Finding,
+        MESSAGES,
+        ModelRole.GENERATOR,
+        recorder=recorder,
+        schema_placement="user",
+    )
+
+    system, user = messages_of(chat_bodies(server)[0])
+    assert system == MESSAGES[0].model_dump()
+    assert user["content"].startswith(MESSAGES[1].content)
+    assert user["content"].endswith(FINDING_ROOT_SENTENCE)
+
+
+async def test_root_shape_sentence_names_required_keys_when_some_are_optional(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    server.script(GENERATOR_MODEL, {"summary": "Ringkasan."})
+    gateway = unconstrained_gateway(client, StructuredOutputMode.NONE)
+
+    await generate_structured(
+        gateway, PartlyOptional, MESSAGES, ModelRole.GENERATOR, recorder=recorder
+    )
+
+    system = messages_of(chat_bodies(server)[0])[0]["content"]
+    assert system.endswith(
+        "The reply must be one JSON object (not an array) with these top-level keys:"
+        " `summary`, `note`. Required: `summary`."
+    )
+
+
+async def test_root_shape_sentence_states_a_root_array(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    server.script(GENERATOR_MODEL, json.dumps([VALID_REPLY]))
+    gateway = unconstrained_gateway(client, StructuredOutputMode.NONE)
+
+    result = await generate_structured(
+        gateway, FindingList, MESSAGES, ModelRole.GENERATOR, recorder=recorder
+    )
+
+    assert result.root == [Finding.model_validate(VALID_REPLY)]
+    system = messages_of(chat_bodies(server)[0])[0]["content"]
+    assert system.endswith("The reply must be one JSON array (not an object).")
+
+
+async def test_no_root_shape_sentence_when_the_root_type_is_not_stated(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    server.script(GENERATOR_MODEL, VALID_REPLY)
+    gateway = unconstrained_gateway(client, StructuredOutputMode.NONE)
+
+    await generate_structured(
+        gateway, WrappedFinding, MESSAGES, ModelRole.GENERATOR, recorder=recorder
+    )
+
+    system = messages_of(chat_bodies(server)[0])[0]["content"]
+    assert json.dumps(WrappedFinding.model_json_schema(), sort_keys=True) in system
+    assert ROOT_SENTENCE_PREFIX not in system
+
+
+@pytest.mark.parametrize("mode", UNCONSTRAINED_MODES)
+async def test_bare_array_reply_is_repaired_with_the_root_shape_restated(
+    server: FakeModelServer,
+    client: httpx.AsyncClient,
+    recorder: RecordingRecorder,
+    mode: StructuredOutputMode,
+) -> None:
+    server.script(GENERATOR_MODEL, json.dumps([VALID_REPLY]), VALID_REPLY)
+    gateway = unconstrained_gateway(client, mode)
+
+    result = await generate_structured(
+        gateway, Finding, MESSAGES, ModelRole.GENERATOR, recorder=recorder
+    )
+
+    assert result == Finding.model_validate(VALID_REPLY)
+    _, second = chat_bodies(server)
+    repair = messages_of(second)[-1]
+    assert repair["role"] == "user"
+    assert "(root)" in repair["content"]
+    assert "model_type" in repair["content"]
+    assert repair["content"].endswith(FINDING_ROOT_SENTENCE)
+    assert SOURCE_ID not in repair["content"]
+
+
+@pytest.mark.parametrize("mode", UNCONSTRAINED_MODES)
+async def test_repair_for_other_errors_does_not_restate_the_root_shape(
+    server: FakeModelServer,
+    client: httpx.AsyncClient,
+    recorder: RecordingRecorder,
+    mode: StructuredOutputMode,
+) -> None:
+    server.script(GENERATOR_MODEL, {**VALID_REPLY, "count": BAD_VALUE}, InvalidJsonContent())
+    gateway = unconstrained_gateway(client, mode)
+
+    with pytest.raises(StructuredOutputError):
+        await generate_structured(
+            gateway, Finding, MESSAGES, ModelRole.GENERATOR, recorder=recorder
+        )
+
+    repairs = messages_of(chat_bodies(server)[-1])[len(MESSAGES) + 1 :: 2]
+    assert [("int_parsing" in r["content"], "json_invalid" in r["content"]) for r in repairs] == [
+        (True, False),
+        (False, True),
+    ]
+    assert all(ROOT_SENTENCE_PREFIX not in r["content"] for r in repairs)
+
+
+async def test_json_schema_mode_repair_does_not_restate_the_root_shape(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    server.script(GENERATOR_MODEL, json.dumps([VALID_REPLY]), VALID_REPLY)
+    gateway = make_gateway(client)
+
+    await generate_structured(gateway, Finding, MESSAGES, ModelRole.GENERATOR, recorder=recorder)
+
+    repair = messages_of(chat_bodies(server)[1])[-1]["content"]
+    assert "model_type" in repair
+    assert ROOT_SENTENCE_PREFIX not in repair
+
+
+class Empty(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+async def test_root_shape_sentence_for_an_object_without_properties_lists_no_keys(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    server.script(GENERATOR_MODEL, {})
+    gateway = unconstrained_gateway(client, StructuredOutputMode.NONE)
+
+    await generate_structured(gateway, Empty, MESSAGES, ModelRole.GENERATOR, recorder=recorder)
+
+    system = messages_of(chat_bodies(server)[0])[0]["content"]
+    assert system.endswith("\nThe reply must be one JSON object (not an array).")
+
+
+async def test_root_shape_sentence_lists_at_most_twenty_keys(
+    server: FakeModelServer, client: httpx.AsyncClient, recorder: RecordingRecorder
+) -> None:
+    fields: dict[str, Any] = {f"field_{i:02d}": (int, ...) for i in range(22)}
+    wide = create_model("Wide", **fields)
+    server.script(GENERATOR_MODEL, {name: 1 for name in fields})
+    gateway = unconstrained_gateway(client, StructuredOutputMode.NONE)
+
+    await generate_structured(gateway, wide, MESSAGES, ModelRole.GENERATOR, recorder=recorder)
+
+    system = messages_of(chat_bodies(server)[0])[0]["content"]
+    sentence = system.rsplit("\n", 1)[-1]
+    assert sentence.endswith("`field_18`, `field_19`, and 2 more.")
+    assert "field_20" not in sentence
+    assert "Required" not in sentence
