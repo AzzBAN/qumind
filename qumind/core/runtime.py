@@ -161,6 +161,7 @@ def build_runtime(
         namespace_status=DbNamespaceStatus(database),
         max_attempts=settings.task_max_attempts,
         timeout_s=settings.job_timeout_s,
+        lease_grace_s=settings.sweep.job_lease_grace_s,
         retry_delays=retry_delays,
     )
     handlers = TaskHandlers(

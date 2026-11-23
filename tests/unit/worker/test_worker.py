@@ -8,13 +8,20 @@ from arq import Retry
 from arq.worker import Function
 from pydantic import SecretStr
 
-from qumind.core.config import ModelRole, ModelRoleSettings, PurgeSettings, Settings
+from qumind.core.config import (
+    ModelRole,
+    ModelRoleSettings,
+    PurgeSettings,
+    Settings,
+    SweepSettings,
+)
 from qumind.core.db.session import Database
 from qumind.core.errors import ConfigurationError
 from qumind.core.jobs.arq_queue import json_deserializer, json_serializer
 from qumind.core.jobs.errors import PipelineRoleNotConfigured
 from qumind.core.jobs.queue import InMemoryTaskQueue
 from qumind.core.jobs.registry import PipelineRegistry
+from qumind.core.jobs.runner import JobRunner
 from qumind.core.jobs.tasks import RetryTask
 from qumind.core.runtime import build_runtime
 from qumind.worker import tasks
@@ -215,3 +222,18 @@ def test_worker_refuses_start_when_pipeline_role_missing(
     assert err.data == {"pipeline": err.pipeline, "role": missing_role.value}
     assert err.pipeline in err.message
     assert missing_role.value in err.message
+
+
+async def test_build_runtime_wires_lease_grace_s_into_job_runner() -> None:
+    custom_grace_s = 123.0
+    settings = _runtime_settings().model_copy(
+        update={"sweep": SweepSettings(job_lease_grace_s=custom_grace_s)}
+    )
+    runtime, _ = build_runtime(settings, InMemoryTaskQueue(), PipelineRegistry())
+
+    try:
+        runner = runtime.handlers._jobs
+        assert isinstance(runner, JobRunner)
+        assert runner._lease_grace_s == custom_grace_s
+    finally:
+        await runtime.aclose()
