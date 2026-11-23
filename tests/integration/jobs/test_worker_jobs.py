@@ -384,6 +384,23 @@ async def test_attempt_within_lease_is_left_alone(
     assert (job.status, job.attempts) == (JobStatus.RUNNING, 1)
 
 
+async def test_attempt_within_lease_grace_is_left_alone(
+    stack: Stack, migrated_db: DbUrls, world: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    job_id = await _seed(migrated_db, world, "double", status="running")
+    await stack.owner_exec(
+        world[1],
+        "UPDATE job SET attempts = 1, started_at = now() - interval '90 seconds' WHERE id = :i",
+        {"i": job_id},  # past timeout_s (60s) but inside timeout_s + lease_grace_s (120s)
+    )
+    await stack.enqueue_run(world[1], job_id)
+
+    await stack.run()
+
+    job = await stack.jobs.get(world[1], job_id)
+    assert (job.status, job.attempts) == (JobStatus.RUNNING, 1)
+
+
 async def test_purging_namespace_cancels_job_without_running_it(
     stack: Stack, migrated_db: DbUrls, world: tuple[uuid.UUID, uuid.UUID]
 ) -> None:
