@@ -10,9 +10,12 @@ It turns the chunks of one document into 3 to 10 ``ExtractedTopic`` values:
 2. Each window is one structured-output call (``generate_structured``: schema validation,
    bounded repair, one metered gateway call per attempt). Windows run one after another so the
    result does not depend on completion order. The chunks go in as ``<source id="<ordinal>">``
-   blocks, so the model cites chunks by ordinal.
-3. Cited ordinals the model was not shown in that window are dropped; a topic left without any
-   ordinal is dropped with them. Topics are never repaired by guessing.
+   blocks, so the model cites chunks by ordinal. The reply schema of each call offers only
+   that window's ordinals (``topics_reply_model``), so constrained decoding cannot cite a
+   chunk that was not shown.
+3. Cited ordinals the model was not shown in that window are dropped (a server without
+   constrained decoding can still send them); a topic left without any ordinal is dropped
+   with them. Topics are never repaired by guessing.
 4. Topics from all windows are merged in the document: equal labels (case and spacing ignored)
    fold into the first one seen, ordinals are united. If more than ``MAX_TOPICS`` remain, the
    ones covering the most chunks are kept. Fewer than ``MIN_TOPICS`` fails the document.
@@ -29,8 +32,6 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
-
-from pydantic import BaseModel
 
 from qumind.core.config import ModelRole, TopicSettings
 from qumind.core.llm.gateway import ModelGateway
@@ -50,6 +51,7 @@ from qumind.core.topics.schemas import (
     ModelTopic,
     TopicExtraction,
     WindowTopics,
+    topics_reply_model,
 )
 
 PROMPT_NAME: Final = "extract_topics"
@@ -152,15 +154,21 @@ class TopicExtractor:
     async def _extract_window(
         self, window: Sequence[ChunkText], is_single: bool, recorder: UsageRecorder
     ) -> list[_Candidate]:
-        schema: type[WindowTopics] = DocumentTopics if is_single else WindowTopics
+        schema = topics_reply_model(
+            DocumentTopics if is_single else WindowTopics, tuple(c.ordinal for c in window)
+        )
         reply = await self._ask(window, schema, is_single, recorder)
         shown = {chunk.ordinal for chunk in window}
         candidates = [_validated(topic, shown) for topic in reply.topics]
         return [c for c in candidates if c.ordinals]
 
-    async def _ask[T: BaseModel](
-        self, window: Sequence[ChunkText], schema: type[T], is_single: bool, recorder: UsageRecorder
-    ) -> T:
+    async def _ask(
+        self,
+        window: Sequence[ChunkText],
+        schema: type[WindowTopics],
+        is_single: bool,
+        recorder: UsageRecorder,
+    ) -> WindowTopics:
         prompt = _render(self._prompt, window, MIN_TOPICS if is_single else MIN_WINDOW_TOPICS)
         return await generate_structured(
             self._gateway,
